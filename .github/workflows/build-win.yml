@@ -82,6 +82,7 @@ jobs:
         if: steps.check-third-party.outputs.cache-hit != 'true' || steps.check-libs.outputs.cache-hit != 'true'
         shell: bash
         run: |
+          git -C "$TBUILD/$REPO_NAME" submodule update --init --recursive cmake
           sed -i '/CMAKE_${lang}_FLAGS_DEBUG_INIT/s/${_Zi}//' "$PROGRAMFILES"/CMake/share/cmake*/Modules/Platform/Windows-MSVC.cmake
           git config --global user.email "ci@example.com"
           git config --global user.name "CI"
