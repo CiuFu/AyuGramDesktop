@@ -448,10 +448,15 @@ struct HistoryMessageTranslation
 : RuntimeComponent<HistoryMessageTranslation, HistoryItem> {
 	TextWithEntities text;
 	std::shared_ptr<const Iv::RichPage> richPage;
+	base::flat_map<QString, QString> inlineButtons;
+	uint32 inlineButtonsVersion = 0;
 	LanguageId to;
-	bool requested = false;
-	bool failed = false;
-	bool used = false;
+	bool requested : 1 = false;
+	bool failed : 1 = false;
+	bool used : 1 = false;
+	bool inlineButtonsRequested : 1 = false;
+	bool inlineButtonsDone : 1 = false;
+	bool manual : 1 = false;
 };
 
 struct HistoryMessageReplyMarkup
@@ -616,6 +621,9 @@ public:
 
 	void clearSelection();
 	void updateMessageId();
+	[[nodiscard]] bool usesTranslatedText() const {
+		return _translated;
+	}
 
 private:
 	friend class Style;
@@ -647,6 +655,7 @@ private:
 
 	const not_null<const HistoryItem*> _item;
 	int _width = 0;
+	bool _translated = false;
 
 	std::vector<std::vector<Button>> _rows;
 

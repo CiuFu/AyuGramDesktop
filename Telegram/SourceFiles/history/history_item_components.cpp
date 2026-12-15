@@ -863,8 +863,10 @@ void ReplyMarkupClickHandler::onClick(ClickContext context) const {
 
 // Returns the full text of the corresponding button.
 QString ReplyMarkupClickHandler::buttonText() const {
-	if (const auto button = getButton()) {
-		return button->text;
+	if (const auto item = _owner->message(_itemId)) {
+		if (const auto button = getButton()) {
+			return item->displayInlineButtonText(*button);
+		}
 	}
 	return QString();
 }
@@ -902,6 +904,8 @@ ReplyKeyboard::ReplyKeyboard(
 : _item(item)
 , _st(std::move(s)) {
 	if (const auto markup = _item->Get<HistoryMessageReplyMarkup>()) {
+		const auto isInline = (markup->data.flags & ReplyMarkupFlag::Inline);
+		_translated = isInline && _item->usesTranslatedInlineButtons();
 		const auto owner = &_item->history()->owner();
 		const auto session = &owner->session();
 		const auto context = _item->fullId();
@@ -919,11 +923,14 @@ ReplyKeyboard::ReplyKeyboard(
 					+ Ui::kCreditsCurrency
 					+ "\\b");
 				const auto type = row[j].type;
+				const auto rawText = _translated
+					? _item->displayInlineButtonText(row[j])
+					: row[j].text;
 				const auto text = (type == Type::Buy)
-					? base::duplicate(row[j].text).replace(
+					? base::duplicate(rawText).replace(
 						RegExp,
 						QChar(0x2B50))
-					: row[j].text;
+					: rawText;
 				auto prependsIcon = false;
 				const auto withEmoji = [&](const style::IconEmoji &icon) {
 					prependsIcon = true;

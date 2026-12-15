@@ -2024,9 +2024,12 @@ const HistoryMessageRichPage *Element::richpage() const {
 }
 
 OnlyEmojiAndSpaces Element::isOnlyEmojiAndSpaces() const {
-	if (data()->Has<HistoryMessageTranslation>()) {
-		return OnlyEmojiAndSpaces::No;
-	} else if (!_text.isEmpty()) {
+	if (const auto translation = data()->translation()) {
+		if (!translation->text.empty()) {
+			return OnlyEmojiAndSpaces::No;
+		}
+	}
+	if (!_text.isEmpty()) {
 		return _text.hasNotEmojiAndSpaces()
 			? OnlyEmojiAndSpaces::No
 			: OnlyEmojiAndSpaces::Yes;
@@ -2507,14 +2510,17 @@ void Element::validateTextSkipBlock(bool has, int width, int height) {
 }
 
 void Element::validateInlineKeyboard(HistoryMessageReplyMarkup *markup) {
-	if (!markup
-		|| markup->inlineKeyboard
-		|| markup->hiddenBy(data()->media())) {
+	if (!markup || markup->hiddenBy(data()->media())) {
 		return;
 	}
 	const auto item = data();
 	if (item->hideInlineKeyboard()) {
 		item->setHasHiddenLinks(true);
+		return;
+	}
+	if (markup->inlineKeyboard
+		&& (markup->inlineKeyboard->usesTranslatedText()
+			== item->usesTranslatedInlineButtons())) {
 		return;
 	}
 	markup->inlineKeyboard = std::make_unique<ReplyKeyboard>(

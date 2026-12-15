@@ -118,6 +118,13 @@ void BuildTranslator(SectionBuilder &builder, AyuSectionBuilder &ayu) {
 	if (button) {
 		ayu.addBetaBadge(button);
 	}
+
+	ayu.addSettingToggle({
+		.id = u"ayu/translateInlineButtons"_q,
+		.title = tr::ayu_TranslateInlineButtons(),
+		.getter = &AyuSettings::translateInlineButtons,
+		.setter = &AyuSettings::setTranslateInlineButtons,
+	});
 }
 
 void BuildShowPeerId(SectionBuilder &builder) {

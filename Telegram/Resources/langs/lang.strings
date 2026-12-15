@@ -9717,6 +9717,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 "ayu_AutoRunWidgets" = "Run Widgets Automatically";
 "ayu_RunWidget" = "Run Widget";
 "ayu_TranslationProvider" = "Translation Provider";
+"ayu_TranslateInlineButtons" = "Translate Inline Buttons";
 "ayu_LinksHeader" = "Links";
 "ayu_LinksChannel" = "Channel";
 "ayu_LinksChats" = "Chats";
@@ -10033,6 +10034,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 "ayu_ContextHideMessage" = "Hide";
 "ayu_SearchByIDResults" = "Found by ID";
 "ayu_ContextCopyCallbackData" = "Copy Callback Data";
+"ayu_ContextTranslateInPlace" = "Translate in Place";
 "ayu_RepeatMessage" = "Repeat Message";
 "ayu_RegisterURLScheme" = "Register URL Scheme";
 "ayu_PluginVersion" = "Version";

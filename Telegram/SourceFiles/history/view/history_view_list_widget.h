@@ -453,6 +453,9 @@ public:
 	[[nodiscard]] bool markingContentsRead() const;
 	[[nodiscard]] bool markingMessagesRead() const;
 	[[nodiscard]] bool countingReads() const;
+	[[nodiscard]] TranslateTracker *translateTracker() const {
+		return _translateTracker.get();
+	}
 	void showFinished();
 	void checkActivation();
 	void refreshReadMetricTags();

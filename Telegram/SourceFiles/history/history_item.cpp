@@ -97,6 +97,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ayu/ayu_settings.h"
 #include "ayu/features/filters/filters_controller.h"
 #include "ayu/features/message_shot/message_shot.h"
+#include "ayu/features/translator/inline_button_translator.h"
 #include "ayu/utils/telegram_helpers.h"
 #include "ui/emoji_config.h"
 
@@ -1447,6 +1448,7 @@ void HistoryItem::setReplyMarkup(
 			if (Has<HistoryMessageReplyMarkup>()) {
 				RemoveComponents(HistoryMessageReplyMarkup::Bit());
 			}
+			resetInlineButtonsTranslationState(true);
 			requestUpdate();
 		}
 		return;
@@ -1465,6 +1467,7 @@ void HistoryItem::setReplyMarkup(
 			changed = true;
 		}
 		if (changed) {
+			resetInlineButtonsTranslationState(true);
 			requestUpdate();
 		}
 	} else {
@@ -1479,6 +1482,7 @@ void HistoryItem::setReplyMarkup(
 		if (component->data.flags & ReplyMarkupFlag::HasSwitchInlineButton) {
 			_flags |= MessageFlag::HasSwitchInlineButton;
 		}
+		resetInlineButtonsTranslationState(!inlineReplyMarkup());
 		requestUpdate();
 	}
 }
@@ -3789,19 +3793,43 @@ const HistoryMessageTranslation *HistoryItem::translation() const {
 
 bool HistoryItem::translationShowRequiresCheck(LanguageId to) const {
 	// Check if a call to translationShowRequiresRequest(to) is not a no-op.
+	const auto translateText = !isOnlyEmojiAndSpaces();
+	const auto translateButtons
+		= AyuSettings::getInstance().translateInlineButtons()
+		&& Ayu::Translator::HasTranslatableInlineButtons(this);
 	if (!to) {
 		if (const auto translation = Get<HistoryMessageTranslation>()) {
-			return (!translation->failed && translation->text.empty())
-				|| translation->used;
+			return translation->requested
+				|| translation->inlineButtonsRequested
+				|| translation->used
+				|| (!translation->failed
+					&& translation->text.empty()
+					&& translation->inlineButtons.empty());
 		}
 		return false;
 	} else if (const auto translation = Get<HistoryMessageTranslation>()) {
 		if (translation->to == to) {
-			return !translation->used && !translation->text.empty();
+			if (!translation->used
+				&& (!translation->text.empty()
+					|| !translation->inlineButtons.empty())) {
+				return true;
+			}
+			if (translateText
+				&& !translation->requested
+				&& !translation->failed
+				&& translation->text.empty()) {
+				return true;
+			}
+			if (translateButtons
+				&& !translation->inlineButtonsRequested
+				&& !translation->inlineButtonsDone) {
+				return true;
+			}
+			return false;
 		}
-		return true;
+		return translateText || translateButtons;
 	} else {
-		return true;
+		return translateText || translateButtons;
 	}
 }
 
@@ -3809,7 +3837,12 @@ bool HistoryItem::translationShowRequiresRequest(LanguageId to) {
 	// When changing be sure to reflect in translationShowRequiresCheck(to).
 	if (!to) {
 		if (const auto translation = Get<HistoryMessageTranslation>()) {
-			if (!translation->failed && translation->text.empty()) {
+			translation->requested = false;
+			translation->inlineButtonsRequested = false;
+			translation->manual = false;
+			if (!translation->failed
+				&& translation->text.empty()
+				&& translation->inlineButtons.empty()) {
 				Assert(!translation->used);
 				RemoveComponents(HistoryMessageTranslation::Bit());
 			} else {
@@ -3820,6 +3853,12 @@ bool HistoryItem::translationShowRequiresRequest(LanguageId to) {
 	} else if (const auto translation = Get<HistoryMessageTranslation>()) {
 		if (translation->to == to) {
 			translationToggle(translation, true);
+			if (!translation->requested
+				&& !translation->failed
+				&& translation->text.empty()) {
+				translation->requested = true;
+				return true;
+			}
 			return false;
 		}
 		translationToggle(translation, false);
@@ -3828,6 +3867,10 @@ bool HistoryItem::translationShowRequiresRequest(LanguageId to) {
 		translation->failed = false;
 		translation->text = {};
 		translation->richPage = nullptr;
+		translation->inlineButtons.clear();
+		++translation->inlineButtonsVersion;
+		translation->inlineButtonsRequested = false;
+		translation->inlineButtonsDone = false;
 		return true;
 	} else {
 		AddComponents(HistoryMessageTranslation::Bit());
@@ -3841,10 +3884,21 @@ bool HistoryItem::translationShowRequiresRequest(LanguageId to) {
 void HistoryItem::translationToggle(
 		not_null<HistoryMessageTranslation*> translation,
 		bool used) {
-	if (translation->used != used && !translation->text.empty()) {
-		translation->used = used;
+	if (translation->used == used) {
+		return;
+	}
+	const auto hasText = !translation->text.empty();
+	const auto hasButtons = !translation->inlineButtons.empty();
+	if (!hasText && !hasButtons) {
+		return;
+	}
+	translation->used = used;
+	const auto hadKeyboard = resetInlineKeyboard();
+	if (hasText) {
 		_history->owner().requestItemTextRefresh(this);
 		_history->owner().updateDependentMessages(this);
+	} else if (hadKeyboard || inlineReplyMarkup()) {
+		_history->owner().requestItemResize(this);
 	}
 }
 
@@ -3868,11 +3922,21 @@ void HistoryItem::translationDone(
 	const auto set = [&](not_null<HistoryMessageTranslation*> translation) {
 		if (result.empty()) {
 			translation->failed = true;
+			if (!translation->used
+				&& !translation->inlineButtonsRequested
+				&& translation->inlineButtons.empty()) {
+				translation->manual = false;
+			}
 		} else {
 			translation->text = std::move(result);
 			translation->richPage = std::move(page);
-			if (_history->translatedTo() == to) {
-				translationToggle(translation, true);
+			if (effectiveTranslationTo() == to) {
+				if (translation->used) {
+					_history->owner().requestItemTextRefresh(this);
+					_history->owner().updateDependentMessages(this);
+				} else {
+					translationToggle(translation, true);
+				}
 			}
 		}
 	};
@@ -3886,6 +3950,258 @@ void HistoryItem::translationDone(
 		const auto added = Get<HistoryMessageTranslation>();
 		added->to = to;
 		set(added);
+	}
+}
+
+bool HistoryItem::usesTranslatedInlineButtons() const {
+	if (!AyuSettings::getInstance().translateInlineButtons()
+		|| !inlineReplyMarkup()) {
+		return false;
+	}
+	const auto translation = this->translation();
+	return translation
+		&& translation->used
+		&& !translation->inlineButtons.empty()
+		&& (translation->to == effectiveTranslationTo());
+}
+
+LanguageId HistoryItem::effectiveTranslationTo() const {
+	if (const auto chatTo = _history->translatedTo()) {
+		return chatTo;
+	}
+	return manualTranslationTo();
+}
+
+LanguageId HistoryItem::manualTranslationTo() const {
+	if (const auto translation = Get<HistoryMessageTranslation>()) {
+		if (translation->manual) {
+			return translation->to;
+		}
+	}
+	return {};
+}
+
+bool HistoryItem::isManualTranslationActive() const {
+	if (_history->translatedTo()) {
+		return false;
+	}
+	const auto translation = Get<HistoryMessageTranslation>();
+	if (!translation || !translation->manual) {
+		return false;
+	}
+	const auto hasVisible = !translation->text.empty()
+		|| (AyuSettings::getInstance().translateInlineButtons()
+			&& !translation->inlineButtons.empty());
+	return (translation->used && hasVisible)
+		|| translation->requested
+		|| translation->inlineButtonsRequested;
+}
+
+void HistoryItem::setManualTranslation(bool enabled, LanguageId to) {
+	if (!enabled) {
+		if (const auto translation = Get<HistoryMessageTranslation>()) {
+			if (!translation->manual) {
+				return;
+			}
+			translation->manual = false;
+			if (!_history->translatedTo()) {
+				translation->requested = false;
+				translation->inlineButtonsRequested = false;
+				if (!translation->failed
+					&& translation->text.empty()
+					&& translation->inlineButtons.empty()) {
+					Assert(!translation->used);
+					RemoveComponents(HistoryMessageTranslation::Bit());
+				} else {
+					translationToggle(translation, false);
+				}
+			}
+		}
+		return;
+	}
+	if (!to) {
+		return;
+	}
+	if (const auto translation = Get<HistoryMessageTranslation>()) {
+		if (translation->to != to) {
+			translationToggle(translation, false);
+			translation->to = to;
+			translation->requested = false;
+			translation->failed = false;
+			translation->text = {};
+			translation->richPage = nullptr;
+			translation->inlineButtons.clear();
+			++translation->inlineButtonsVersion;
+			translation->inlineButtonsRequested = false;
+			translation->inlineButtonsDone = false;
+		} else if (!translation->used) {
+			translation->failed = false;
+			if (translation->inlineButtons.empty()) {
+				translation->inlineButtonsDone = false;
+			}
+		}
+		translation->manual = true;
+		translationToggle(translation, true);
+	} else {
+		AddComponents(HistoryMessageTranslation::Bit());
+		const auto added = Get<HistoryMessageTranslation>();
+		added->to = to;
+		added->manual = true;
+	}
+}
+
+QString HistoryItem::displayInlineButtonText(
+		const HistoryMessageMarkupButton &button) const {
+	if (!usesTranslatedInlineButtons()) {
+		return button.text;
+	}
+	const auto translation = this->translation();
+	const auto key = Ayu::Translator::PrepareInlineButtonTextForTranslation(
+		button);
+	const auto i = translation->inlineButtons.find(key);
+	return (i != end(translation->inlineButtons) && !i->second.isEmpty())
+		? i->second
+		: button.text;
+}
+
+void HistoryItem::translationEnsureUsed(LanguageId to) {
+	if (!to) {
+		return;
+	}
+	const auto translation = Get<HistoryMessageTranslation>();
+	if (!translation) {
+		return;
+	}
+	if (translation->to == to) {
+		translationToggle(translation, true);
+		return;
+	}
+	translationToggle(translation, false);
+	translation->to = to;
+	translation->requested = false;
+	translation->failed = false;
+	translation->text = {};
+	translation->richPage = nullptr;
+	translation->inlineButtons.clear();
+	++translation->inlineButtonsVersion;
+	translation->inlineButtonsRequested = false;
+	translation->inlineButtonsDone = false;
+}
+
+bool HistoryItem::startInlineButtonsTranslationRequest(LanguageId to) {
+	if (!to
+		|| !AyuSettings::getInstance().translateInlineButtons()
+		|| !Ayu::Translator::HasTranslatableInlineButtons(this)) {
+		return false;
+	}
+	if (const auto translation = Get<HistoryMessageTranslation>()) {
+		if (translation->to != to) {
+			translationEnsureUsed(to);
+		}
+		if (translation->inlineButtonsRequested
+			|| translation->inlineButtonsDone) {
+			return false;
+		}
+		translation->inlineButtonsRequested = true;
+		return true;
+	}
+	AddComponents(HistoryMessageTranslation::Bit());
+	const auto added = Get<HistoryMessageTranslation>();
+	added->to = to;
+	added->inlineButtonsRequested = true;
+	return true;
+}
+
+void HistoryItem::cancelInlineButtonsTranslationRequest() {
+	const auto translation = Get<HistoryMessageTranslation>();
+	if (!translation) {
+		return;
+	}
+	translation->inlineButtonsRequested = false;
+	if (!translation->requested
+		&& !translation->failed
+		&& translation->text.empty()
+		&& !translation->inlineButtonsDone
+		&& translation->inlineButtons.empty()) {
+		Assert(!translation->used);
+		RemoveComponents(HistoryMessageTranslation::Bit());
+	}
+}
+
+void HistoryItem::inlineButtonsTranslationDone(
+		LanguageId to,
+		uint32 version,
+		base::flat_map<QString, QString> results) {
+	const auto translation = Get<HistoryMessageTranslation>();
+	if (!translation
+		|| (translation->to != to)
+		|| (translation->inlineButtonsVersion != version)) {
+		return;
+	}
+	translation->inlineButtonsRequested = false;
+	translation->inlineButtonsDone = true;
+	auto changed = false;
+	for (auto &[key, value] : results) {
+		if (value.isEmpty()) {
+			continue;
+		}
+		const auto i = translation->inlineButtons.find(key);
+		if (i == end(translation->inlineButtons) || i->second != value) {
+			translation->inlineButtons.insert_or_assign(
+				key,
+				std::move(value));
+			changed = true;
+		}
+	}
+	if (effectiveTranslationTo() == to
+		&& !translation->inlineButtons.empty()) {
+		if (!translation->used) {
+			translationToggle(translation, true);
+		} else {
+			const auto markup = inlineReplyMarkup();
+			const auto stale = markup
+				&& markup->inlineKeyboard
+				&& !markup->inlineKeyboard->usesTranslatedText();
+			if ((changed || stale)
+				&& (resetInlineKeyboard() || inlineReplyMarkup())) {
+				_history->owner().requestItemResize(this);
+			}
+		}
+	} else if (translation->inlineButtons.empty()
+		&& !translation->used
+		&& !translation->requested
+		&& translation->text.empty()) {
+		translation->manual = false;
+	}
+}
+
+bool HistoryItem::resetInlineKeyboard() {
+	if (const auto markup = inlineReplyMarkup()) {
+		if (markup->inlineKeyboard) {
+			markup->inlineKeyboard = nullptr;
+			return true;
+		}
+	}
+	return false;
+}
+
+void HistoryItem::resetInlineButtonsTranslationState(bool cleared) {
+	const auto translation = Get<HistoryMessageTranslation>();
+	if (!translation) {
+		return;
+	}
+	++translation->inlineButtonsVersion;
+	translation->inlineButtonsRequested = false;
+	translation->inlineButtonsDone = false;
+	if (cleared) {
+		translation->inlineButtons.clear();
+		if (translation->text.empty() && !translation->requested) {
+			if (!translation->failed) {
+				RemoveComponents(HistoryMessageTranslation::Bit());
+			} else {
+				translation->used = false;
+			}
+		}
 	}
 }
 
@@ -4299,7 +4615,8 @@ const TextWithEntities &HistoryItem::translatedText() const {
 	} else if (const auto translation = this->translation()
 		; translation
 		&& translation->used
-		&& (translation->to == history()->translatedTo())) {
+		&& !translation->text.empty()
+		&& (translation->to == effectiveTranslationTo())) {
 		return translation->text;
 	} else {
 		return originalText();
@@ -4340,7 +4657,7 @@ auto HistoryItem::translatedRichPage() const
 		; translation
 		&& translation->used
 		&& translation->richPage
-		&& (translation->to == history()->translatedTo())) {
+		&& (translation->to == effectiveTranslationTo())) {
 		return translation->richPage;
 	}
 	return original;
@@ -5077,10 +5394,14 @@ void HistoryItem::setTextValue(TextWithEntities text, bool force) {
 		_flags |= MessageFlag::InHighlightProcess;
 		history()->owner().registerHighlightProcess(processId, this);
 	}
+	const auto manualTo = manualTranslationTo();
 	const auto had = !_text.empty();
 	_text = std::move(text);
-	RemoveComponents(HistoryMessageTranslation::Bit());
-	if (had || force) {
+	removeTranslationBit();
+	if (manualTo) {
+		setManualTranslation(true, manualTo);
+	}
+	if (had || force || manualTo) {
 		history()->owner().requestItemTextRefresh(this);
 	}
 }
@@ -9495,5 +9816,10 @@ void HistoryItem::overrideMedia(std::unique_ptr<Data::Media> media) {
 }
 
 void HistoryItem::removeTranslationBit() {
-	RemoveComponents(HistoryMessageTranslation::Bit());
+	if (Has<HistoryMessageTranslation>()) {
+		RemoveComponents(HistoryMessageTranslation::Bit());
+		if (resetInlineKeyboard()) {
+			_history->owner().requestItemResize(this);
+		}
+	}
 }

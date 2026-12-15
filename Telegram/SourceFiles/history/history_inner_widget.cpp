@@ -147,6 +147,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 // AyuGram includes
 #include "ayu/ayu_settings.h"
 #include "ayu/features/filters/filters_cache_controller.h"
+#include "ayu/features/translator/inline_button_translator.h"
 #include "ayu/ui/context_menu/context_menu.h"
 #include "ayu/ui/settings/filters/edit_filter.h"
 #include "ayu/utils/telegram_helpers.h"
@@ -3527,6 +3528,36 @@ void HistoryInner::showContextMenu(QContextMenuEvent *e, bool showFromTouch) {
 			}),
 			&st::menuIconAdd);
 	};
+	const auto addTranslateInPlaceAction = [&](HistoryItem *item) {
+		if (!item
+			|| item->isService()
+			|| !_translateTracker
+			|| _history->translatedTo()
+			|| !item->isRegular()) {
+			return;
+		}
+		const auto manualActive = item->isManualTranslationActive();
+		const auto canTranslateButtons
+			= AyuSettings::getInstance().translateInlineButtons()
+			&& Ayu::Translator::HasTranslatableInlineButtons(item);
+		const auto canTranslateText = !item->originalText().empty()
+			&& !item->isOnlyEmojiAndSpaces()
+			&& !Ui::SkipTranslate(item->originalText());
+		if (!manualActive && !canTranslateText && !canTranslateButtons) {
+			return;
+		}
+		const auto itemId = item->fullId();
+		_menu->addAction(
+			manualActive
+				? tr::lng_translate_show_original(tr::now)
+				: tr::ayu_ContextTranslateInPlace(tr::now),
+			[=] {
+				if (const auto target = session().data().message(itemId)) {
+					_translateTracker->toggleManualTranslation(target);
+				}
+			},
+			&st::menuIconTranslate);
+	};
 	const auto lnkPhoto = link
 		? reinterpret_cast<PhotoData*>(
 			link->property(kPhotoLinkMediaProperty).toULongLong())
@@ -3574,6 +3605,9 @@ void HistoryInner::showContextMenu(QContextMenuEvent *e, bool showFromTouch) {
 				addPhotoActions(lnkPhoto, item);
 			} else {
 				addDocumentActions(lnkDocument, item);
+			}
+			if (!isUponSelected) {
+				addTranslateInPlaceAction(item);
 			}
 		}
 		if (item
@@ -3855,6 +3889,7 @@ void HistoryInner::showContextMenu(QContextMenuEvent *e, bool showFromTouch) {
 					}
 				}
 				if (view) {
+					addTranslateInPlaceAction(item);
 					Tgw::AddLogAction(_menu, view, controller->uiShow());
 				}
 			}

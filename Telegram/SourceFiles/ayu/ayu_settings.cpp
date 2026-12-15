@@ -9,6 +9,7 @@
 #include "ayu/features/filters/filters_cache_controller.h"
 #include "ayu/features/streamer_mode/streamer_mode.h"
 #include "ayu/features/translator/ayu_translator.h"
+#include "ayu/features/translator/inline_button_translator.h"
 #include "ayu/ui/ayu_logo.h"
 #include "ayu/ayu_ui_settings.h"
 #include "ayu/ayu_worker.h"
@@ -1098,6 +1099,13 @@ void AyuSettings::setTranslationProvider(TranslationProvider val) {
 	if (const auto manager = Ayu::Translator::TranslateManager::currentInstance()) {
 		manager->resetCache();
 	}
+	Ayu::Translator::ResetInlineButtonCache();
+	save();
+}
+
+void AyuSettings::setTranslateInlineButtons(bool val) {
+	if (_translateInlineButtons.current() == val) return;
+	_translateInlineButtons = val;
 	save();
 }
 
@@ -1240,6 +1248,7 @@ void to_json(nlohmann::json &j, const AyuSettings &s) {
 		{"voiceConfirmation", s._voiceConfirmation.current()},
 		{"roundConfirmation", s._roundConfirmation.current()},
 		{"translationProvider", s._translationProvider.current()},
+		{"translateInlineButtons", s._translateInlineButtons.current()},
 		{"adaptiveCoverColor", s._adaptiveCoverColor.current()},
 		{"improveLinkPreviews", s._improveLinkPreviews.current()},
 		{"crashReporting", s._crashReporting.current()},
@@ -1356,6 +1365,7 @@ void from_json(const nlohmann::json &j, AyuSettings &s) {
 	s._voiceConfirmation = ValueOr(j, "voiceConfirmation", defaults._voiceConfirmation.current());
 	s._roundConfirmation = ValueOr(j, "roundConfirmation", defaults._roundConfirmation.current());
 	s._translationProvider = ValueOr(j, "translationProvider", defaults._translationProvider.current());
+	s._translateInlineButtons = ValueOr(j, "translateInlineButtons", defaults._translateInlineButtons.current());
 	s._adaptiveCoverColor = ValueOr(j, "adaptiveCoverColor", defaults._adaptiveCoverColor.current());
 	s._improveLinkPreviews = ValueOr(j, "improveLinkPreviews", defaults._improveLinkPreviews.current());
 	s._crashReporting = ValueOr(j, "crashReporting", defaults._crashReporting.current());

@@ -20,6 +20,7 @@ class PhotoData;
 
 struct HistoryMessageReply;
 struct HistoryMessageViews;
+struct HistoryMessageMarkupButton;
 struct HistoryMessageMarkupData;
 struct HistoryMessageReplyMarkup;
 struct HistoryMessageTranslation;
@@ -524,6 +525,20 @@ public:
 	void translationDone(
 		LanguageId to,
 		std::shared_ptr<const Iv::RichPage> result);
+	[[nodiscard]] bool usesTranslatedInlineButtons() const;
+	[[nodiscard]] QString displayInlineButtonText(
+		const HistoryMessageMarkupButton &button) const;
+	[[nodiscard]] LanguageId effectiveTranslationTo() const;
+	[[nodiscard]] LanguageId manualTranslationTo() const;
+	[[nodiscard]] bool isManualTranslationActive() const;
+	void setManualTranslation(bool enabled, LanguageId to);
+	void translationEnsureUsed(LanguageId to);
+	bool startInlineButtonsTranslationRequest(LanguageId to);
+	void cancelInlineButtonsTranslationRequest();
+	void inlineButtonsTranslationDone(
+		LanguageId to,
+		uint32 version,
+		base::flat_map<QString, QString> results);
 
 	[[nodiscard]] bool canReact() const;
 	void toggleReaction(
@@ -765,6 +780,8 @@ private:
 		LanguageId to,
 		TextWithEntities result,
 		std::shared_ptr<const Iv::RichPage> page);
+	bool resetInlineKeyboard();
+	void resetInlineButtonsTranslationState(bool cleared);
 	void setSelfDestruct(HistorySelfDestructType type, TimeId ttlSeconds);
 	void armMediaDestroy(TimeId destroyAt);
 	void unarmMediaDestroy();

@@ -61,6 +61,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "history/view/history_view_list_widget.h"
 #include "history/view/history_view_reaction_preview.h"
 #include "history/view/history_view_schedule_box.h"
+#include "history/view/history_view_translate_tracker.h"
 #include "history/view/history_view_visit_actions.h"
 #include "history/history.h"
 #include "history/history_item.h"
@@ -129,6 +130,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 // AyuGram includes
 #include "ayu/ayu_settings.h"
 #include "ayu/features/forward/ayu_forward.h"
+#include "ayu/features/translator/inline_button_translator.h"
 #include "ayu/ui/context_menu/context_menu.h"
 
 
@@ -1980,6 +1982,45 @@ void FillContextMenuItems(
 			}
 		}
 		Tgw::AddLogAction(result, view, list->controller()->uiShow());
+	}
+
+	if (item
+		&& !item->isService()
+		&& !request.overSelection
+		&& !hasSelection
+		&& list->translateTracker()) {
+		const auto owner = &item->history()->owner();
+		const auto manualActive = item->isManualTranslationActive();
+		const auto canTranslateButtons
+			= AyuSettings::getInstance().translateInlineButtons()
+			&& Ayu::Translator::HasTranslatableInlineButtons(item);
+		const auto canTranslateText = !item->originalText().empty()
+			&& !item->isOnlyEmojiAndSpaces()
+			&& !Ui::SkipTranslate(item->originalText());
+		if (!item->history()->translatedTo()
+			&& item->isRegular()
+			&& (manualActive
+				|| canTranslateText
+				|| canTranslateButtons)) {
+			const auto weakList = QPointer<ListWidget>(list);
+			result->addAction(
+				manualActive
+					? tr::lng_translate_show_original(tr::now)
+					: tr::ayu_ContextTranslateInPlace(tr::now),
+				[=] {
+					const auto strongList = weakList.data();
+					if (!strongList) {
+						return;
+					}
+					const auto t = strongList->translateTracker();
+					if (const auto item = owner->message(itemId)) {
+						if (t) {
+							t->toggleManualTranslation(item);
+						}
+					}
+				},
+				&st::menuIconTranslate);
+		}
 	}
 
 	AddCopyLinkAction(result, link);

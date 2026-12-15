@@ -7,6 +7,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #pragma once
 
+#include "base/weak_ptr.h"
 #include "mtproto/sender.h"
 #include "spellcheck/spellcheck_types.h"
 
@@ -20,7 +21,7 @@ namespace HistoryView {
 
 class Element;
 
-class TranslateTracker final {
+class TranslateTracker final : public base::has_weak_ptr {
 public:
 	explicit TranslateTracker(not_null<History*> history);
 	~TranslateTracker();
@@ -34,6 +35,8 @@ public:
 	void addBunchFromBlocks();
 	void addBunchFrom(const std::vector<not_null<Element*>> &views);
 
+	void toggleManualTranslation(not_null<HistoryItem*> item);
+
 private:
 	using MaybeLanguageId = std::variant<QString, LanguageId>;
 	struct ItemForRecognize {
@@ -41,9 +44,11 @@ private:
 		MaybeLanguageId id;
 	};
 	struct ItemToRequest {
+		LanguageId to;
 		int length = 0;
 		bool rich = false;
 	};
+	struct ButtonBatchState;
 
 	void setup();
 	bool add(not_null<HistoryItem*> item, bool skipDependencies);
@@ -55,12 +60,21 @@ private:
 	void applyLimit();
 	void requestSome();
 	void requestSomeRich(LanguageId to, PeerId peerId);
+	void requestSomeButtons();
+	void sendButtonBatchChunk(
+		std::shared_ptr<ButtonBatchState> state,
+		int offset);
+	void finishButtonBatch(const ButtonBatchState &state);
 	void cancelToRequest();
 	void cancelSentRequest();
+	void cancelButtonsToRequest();
+	void cancelSentButtonRequest();
 	void stopAndRevert();
 	void switchTranslation(not_null<HistoryItem*> item, LanguageId id);
 	void resetProvider();
 	void invalidateTranslations();
+	void refreshInlineButtons(bool enabled);
+	void handleReplyMarkupUpdated(FullMsgId itemId);
 
 	const not_null<History*> _history;
 	std::unique_ptr<Ui::TranslateProvider> _provider;
@@ -78,6 +92,11 @@ private:
 	std::vector<FullMsgId> _requested;
 	uint64 _requestToken = 0;
 	bool _requestInProcess = false;
+
+	base::flat_map<FullMsgId, LanguageId> _buttonItemsToRequest;
+	std::vector<FullMsgId> _buttonRequested;
+	uint64 _buttonRequestToken = 0;
+	bool _buttonRequestInProcess = false;
 
 	rpl::lifetime _trackingLifetime;
 	rpl::lifetime _lifetime;

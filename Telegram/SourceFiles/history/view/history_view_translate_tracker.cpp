@@ -28,6 +28,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 // AyuGram includes
 #include "ayu/ayu_settings.h"
+#include "ayu/features/translator/inline_button_translator.h"
 
 
 namespace HistoryView {
@@ -41,6 +42,22 @@ constexpr auto kRequestCountLimit = 20;
 
 } // namespace
 
+struct TranslateTracker::ButtonBatchState {
+	struct PendingItem {
+		FullMsgId id;
+		uint32 version = 0;
+		base::flat_map<QString, QString> results;
+		base::flat_set<QString> neededKeys;
+	};
+
+	LanguageId to;
+	TranslationProvider provider = TranslationProvider::Telegram;
+	uint64 token = 0;
+	std::vector<PendingItem> items;
+	std::vector<QString> uniqueTexts;
+	base::flat_map<QString, QString> translated;
+};
+
 TranslateTracker::TranslateTracker(not_null<History*> history)
 : _history(history)
 , _provider(Ui::CreateTranslateProvider(&_history->session()))
@@ -52,6 +69,8 @@ TranslateTracker::TranslateTracker(not_null<History*> history)
 TranslateTracker::~TranslateTracker() {
 	cancelToRequest();
 	cancelSentRequest();
+	cancelButtonsToRequest();
+	cancelSentButtonRequest();
 }
 
 void TranslateTracker::setup() {
@@ -84,6 +103,33 @@ void TranslateTracker::setup() {
 	) | rpl::on_next([=](TranslationProvider) {
 		resetProvider();
 	}, _lifetime);
+
+	AyuSettings::getInstance().translateInlineButtonsChanges(
+	) | rpl::on_next([=](bool enabled) {
+		refreshInlineButtons(enabled);
+	}, _lifetime);
+
+	_history->session().changes().messageUpdates(
+		Data::MessageUpdate::Flag::ReplyMarkup
+	) | rpl::on_next([=](const Data::MessageUpdate &update) {
+		const auto item = update.item;
+		if ((item->history() != _history)
+			&& (item->history() != _history->migrateFrom())) {
+			return;
+		}
+		if (!item->effectiveTranslationTo()
+			|| !AyuSettings::getInstance().translateInlineButtons()) {
+			return;
+		}
+		const auto id = item->fullId();
+		if (!item->Has<HistoryMessageTranslation>()
+			&& !_itemsForRecognize.contains(id)) {
+			return;
+		}
+		crl::on_main(this, [=] {
+			handleReplyMarkupUpdated(id);
+		});
+	}, _lifetime);
 }
 
 bool TranslateTracker::enoughForRecognition() const {
@@ -114,14 +160,37 @@ bool TranslateTracker::add(
 		bool skipDependencies) {
 	Expects(_addedInBunch >= 0);
 
-	if ((item->out() && !item->history()->peer->autoTranslation())
+	const auto manual = bool(item->manualTranslationTo());
+	if ((item->out()
+			&& !item->history()->peer->autoTranslation()
+			&& !manual)
 		|| item->isService()
-		|| !item->isRegular()
-		|| item->isOnlyEmojiAndSpaces()) {
+		|| !item->isRegular()) {
 		return false;
 	}
-	if (item->translationShowRequiresCheck(_bunchTranslatedTo)) {
-		_switchTranslations[item] = _bunchTranslatedTo;
+	if (_bunchTranslatedTo && item->manualTranslationTo()) {
+		item->setManualTranslation(false, {});
+	}
+	if (const auto markup = item->inlineReplyMarkup()) {
+		if (markup->inlineKeyboard
+			&& (markup->inlineKeyboard->usesTranslatedText()
+				!= item->usesTranslatedInlineButtons())) {
+			markup->inlineKeyboard = nullptr;
+			_history->owner().requestItemResize(item);
+		}
+	}
+	const auto onlyEmojiAndSpaces = item->isOnlyEmojiAndSpaces();
+	const auto hasButtons
+		= AyuSettings::getInstance().translateInlineButtons()
+		&& Ayu::Translator::HasTranslatableInlineButtons(item);
+	if (onlyEmojiAndSpaces && !hasButtons) {
+		return false;
+	}
+	const auto targetTo = _bunchTranslatedTo
+		? _bunchTranslatedTo
+		: item->manualTranslationTo();
+	if (item->translationShowRequiresCheck(targetTo)) {
+		_switchTranslations[item] = targetTo;
 	}
 	if (!skipDependencies) {
 		if (const auto reply = item->Get<HistoryMessageReply>()) {
@@ -147,7 +216,9 @@ bool TranslateTracker::add(
 		i->second.generation = _generation;
 		return true;
 	}
-	const auto &text = item->originalText().text;
+	const auto text = onlyEmojiAndSpaces
+		? Ayu::Translator::CollectInlineButtonsTextForRecognition(item)
+		: item->originalText().text;
 	_itemsForRecognize.emplace(id, ItemForRecognize{
 		.generation = _generation,
 		.id = (_trackingLanguage.current()
@@ -163,12 +234,23 @@ void TranslateTracker::switchTranslation(
 		LanguageId id) {
 	_history->session().api().transcribes().checkSummaryToTranslate(
 		item->fullId());
-	if (item->translationShowRequiresRequest(id)) {
-		_itemsToRequest.emplace(item->fullId(), ItemToRequest{
+	if (!id) {
+		item->translationShowRequiresRequest({});
+		return;
+	}
+	const auto needsText = !item->isOnlyEmojiAndSpaces();
+	if (needsText && item->translationShowRequiresRequest(id)) {
+		_itemsToRequest.insert_or_assign(item->fullId(), ItemToRequest{
+			.to = id,
 			.length = int(item->originalText().text.size()),
 			.rich = (_provider->supportsMessageId()
 				&& (item->richPage() != nullptr)),
 		});
+	} else if (!needsText) {
+		item->translationEnsureUsed(id);
+	}
+	if (item->startInlineButtonsTranslationRequest(id)) {
+		_buttonItemsToRequest.insert_or_assign(item->fullId(), id);
 	}
 }
 
@@ -190,6 +272,7 @@ void TranslateTracker::finishBunch() {
 		_switchTranslations.clear();
 	}
 	requestSome();
+	requestSomeButtons();
 }
 
 void TranslateTracker::addBunchFromBlocks() {
@@ -229,6 +312,29 @@ void TranslateTracker::addBunchFrom(
 	}
 }
 
+void TranslateTracker::toggleManualTranslation(not_null<HistoryItem*> item) {
+	if (_history->translatedTo()
+		|| item->isService()
+		|| !item->isRegular()) {
+		return;
+	}
+	const auto id = item->fullId();
+	if (item->isManualTranslationActive()) {
+		_itemsToRequest.remove(id);
+		_buttonItemsToRequest.remove(id);
+		item->setManualTranslation(false, {});
+		return;
+	}
+	const auto to = Core::App().settings().translateTo();
+	if (!to) {
+		return;
+	}
+	item->setManualTranslation(true, to);
+	switchTranslation(item, to);
+	requestSome();
+	requestSomeButtons();
+}
+
 void TranslateTracker::cancelToRequest() {
 	if (!_itemsToRequest.empty()) {
 		const auto owner = &_history->owner();
@@ -253,9 +359,35 @@ void TranslateTracker::cancelSentRequest() {
 	}
 }
 
+void TranslateTracker::cancelButtonsToRequest() {
+	if (!_buttonItemsToRequest.empty()) {
+		const auto owner = &_history->owner();
+		for (const auto &[id, to] : base::take(_buttonItemsToRequest)) {
+			if (const auto item = owner->message(id)) {
+				item->cancelInlineButtonsTranslationRequest();
+			}
+		}
+	}
+}
+
+void TranslateTracker::cancelSentButtonRequest() {
+	if (_buttonRequestInProcess) {
+		const auto owner = &_history->owner();
+		for (const auto &id : base::take(_buttonRequested)) {
+			if (const auto item = owner->message(id)) {
+				item->cancelInlineButtonsTranslationRequest();
+			}
+		}
+		++_buttonRequestToken;
+		_buttonRequestInProcess = false;
+	}
+}
+
 void TranslateTracker::stopAndRevert() {
 	cancelToRequest();
 	cancelSentRequest();
+	cancelButtonsToRequest();
+	cancelSentButtonRequest();
 	const auto owner = &_history->owner();
 	for (const auto &[id, entry] : _itemsForRecognize) {
 		if (const auto item = owner->message(id)) {
@@ -274,8 +406,61 @@ void TranslateTracker::stopAndRevert() {
 void TranslateTracker::resetProvider() {
 	cancelToRequest();
 	cancelSentRequest();
+	cancelButtonsToRequest();
+	cancelSentButtonRequest();
 	_provider = Ui::CreateTranslateProvider(&_history->session());
 	invalidateTranslations();
+}
+
+void TranslateTracker::refreshInlineButtons(bool enabled) {
+	if (!enabled) {
+		cancelButtonsToRequest();
+		cancelSentButtonRequest();
+	}
+	const auto refresh = [&](not_null<History*> history) {
+		for (const auto &block : history->blocks) {
+			for (const auto &view : block->messages) {
+				const auto item = view->data();
+				if (const auto markup = item->inlineReplyMarkup()) {
+					if (markup->inlineKeyboard
+						|| item->Has<HistoryMessageTranslation>()) {
+						markup->inlineKeyboard = nullptr;
+						history->owner().requestItemResize(item);
+					}
+				}
+			}
+		}
+	};
+	refresh(_history);
+	if (const auto migrated = _history->migrateFrom()) {
+		refresh(migrated);
+	}
+}
+
+void TranslateTracker::handleReplyMarkupUpdated(FullMsgId itemId) {
+	if (!AyuSettings::getInstance().translateInlineButtons()) {
+		return;
+	}
+	const auto item = _history->owner().message(itemId);
+	if (!item) {
+		return;
+	}
+	const auto to = item->effectiveTranslationTo();
+	if (!to) {
+		return;
+	}
+	const auto manual = bool(item->manualTranslationTo());
+	if ((item->out()
+			&& !item->history()->peer->autoTranslation()
+			&& !manual)
+		|| item->isService()
+		|| !item->isRegular()
+		|| !item->translationShowRequiresCheck(to)) {
+		return;
+	}
+	switchTranslation(item, to);
+	requestSome();
+	requestSomeButtons();
 }
 
 void TranslateTracker::invalidateTranslations() {
@@ -301,7 +486,7 @@ void TranslateTracker::requestSome() {
 	if (_requestInProcess || _itemsToRequest.empty()) {
 		return;
 	}
-	const auto to = _history->translatedTo();
+	const auto to = _itemsToRequest.back().second.to;
 	if (!to) {
 		cancelToRequest();
 		return;
@@ -315,7 +500,8 @@ void TranslateTracker::requestSome() {
 	for (auto i = _itemsToRequest.end(); i != _itemsToRequest.begin();) {
 		--i;
 		if (i->first.peer != peerId
-			|| i->second.rich != rich) {
+			|| i->second.rich != rich
+			|| i->second.to != to) {
 			break;
 		}
 		length += i->second.length;
@@ -340,12 +526,14 @@ void TranslateTracker::requestSome() {
 	ids.reserve(_requested.size());
 	for (const auto &id : _requested) {
 		if (const auto item = owner->message(id)) {
-			requests.push_back(Ui::PrepareTranslateProviderRequest(
-				_provider.get(),
-				session->data().peer(id.peer),
-				id.msg,
-				item->originalText()));
-			ids.push_back(id);
+			if (item->effectiveTranslationTo() == to) {
+				requests.push_back(Ui::PrepareTranslateProviderRequest(
+					_provider.get(),
+					session->data().peer(id.peer),
+					id.msg,
+					item->originalText()));
+				ids.push_back(id);
+			}
 		}
 	}
 	_requested = std::move(ids);
@@ -401,7 +589,9 @@ void TranslateTracker::requestSomeRich(LanguageId to, PeerId peerId) {
 	ids.reserve(_requested.size());
 	for (const auto &id : _requested) {
 		const auto item = owner->message(id);
-		if (item && item->richPage()) {
+		if (item
+			&& item->richPage()
+			&& (item->effectiveTranslationTo() == to)) {
 			mtpIds.push_back(MTP_int(id.msg));
 			ids.push_back(id);
 		}
@@ -452,6 +642,209 @@ void TranslateTracker::requestSomeRich(LanguageId to, PeerId peerId) {
 	}).send();
 }
 
+void TranslateTracker::requestSomeButtons() {
+	if (_buttonRequestInProcess || _buttonItemsToRequest.empty()) {
+		return;
+	}
+	const auto to = _buttonItemsToRequest.back().second;
+	if (!to || !AyuSettings::getInstance().translateInlineButtons()) {
+		cancelButtonsToRequest();
+		return;
+	}
+	_buttonRequested.clear();
+	using namespace Ayu::Translator;
+	const auto provider = AyuSettings::getInstance().translationProvider();
+	const auto owner = &_history->owner();
+	auto state = std::make_shared<ButtonBatchState>();
+	state->to = to;
+	state->provider = provider;
+	auto uniqueIndex = base::flat_map<QString, int>();
+	auto length = 0;
+
+	while (!_buttonItemsToRequest.empty()) {
+		auto it = _buttonItemsToRequest.end();
+		--it;
+		if (it->second != to) {
+			break;
+		}
+		const auto id = it->first;
+		_buttonItemsToRequest.erase(it);
+
+		const auto item = owner->message(id);
+		if (!item) {
+			continue;
+		}
+		const auto existing = item->translation();
+		if (!existing
+			|| (existing->to != to)
+			|| (item->effectiveTranslationTo() != to)) {
+			continue;
+		}
+		const auto version = existing->inlineButtonsVersion;
+		const auto markup = item->inlineReplyMarkup();
+		if (!markup
+			|| markup->data.rows.empty()
+			|| markup->hiddenBy(item->media())) {
+			item->inlineButtonsTranslationDone(to, version, {});
+			continue;
+		}
+		auto pending = ButtonBatchState::PendingItem{
+			.id = id,
+			.version = version,
+		};
+		for (const auto &row : markup->data.rows) {
+			for (const auto &button : row) {
+				if (!IsTranslatableInlineButton(button)) {
+					continue;
+				}
+				const auto key = PrepareInlineButtonTextForTranslation(
+					button);
+				if (existing->inlineButtons.contains(key)) {
+					continue;
+				}
+				if (const auto cached = LookupInlineButtonCache(
+						provider,
+						to,
+						key)) {
+					const auto normalized
+						= NormalizeTranslatedInlineButtonText(
+							button,
+							*cached);
+					if (!normalized.isEmpty()) {
+						pending.results.insert_or_assign(key, normalized);
+					}
+					continue;
+				}
+				if (pending.neededKeys.emplace(key).second) {
+					if (uniqueIndex.emplace(
+							key,
+							int(state->uniqueTexts.size())).second) {
+						state->uniqueTexts.push_back(key);
+						length += int(key.size());
+					}
+				}
+			}
+		}
+		if (pending.neededKeys.empty()) {
+			item->inlineButtonsTranslationDone(
+				to,
+				pending.version,
+				std::move(pending.results));
+			continue;
+		}
+		_buttonRequested.push_back(id);
+		state->items.push_back(std::move(pending));
+		if (state->items.size() >= kRequestCountLimit
+			|| state->uniqueTexts.size() >= kRequestCountLimit
+			|| length >= kRequestLengthLimit) {
+			break;
+		}
+	}
+
+	if (state->uniqueTexts.empty()) {
+		_buttonRequested.clear();
+		if (!_buttonItemsToRequest.empty()) {
+			requestSomeButtons();
+		}
+		return;
+	}
+	_buttonRequestInProcess = true;
+	state->token = ++_buttonRequestToken;
+	sendButtonBatchChunk(std::move(state), 0);
+}
+
+void TranslateTracker::sendButtonBatchChunk(
+		std::shared_ptr<ButtonBatchState> state,
+		int offset) {
+	const auto total = int(state->uniqueTexts.size());
+	if (offset >= total) {
+		finishButtonBatch(*state);
+		return;
+	}
+	const auto count = std::min(kRequestCountLimit, total - offset);
+	auto requests = std::vector<Ui::TranslateProviderRequest>();
+	requests.reserve(count);
+	for (auto i = 0; i != count; ++i) {
+		requests.push_back(Ui::TranslateProviderRequest{
+			.text = TextWithEntities{ state->uniqueTexts[offset + i] },
+		});
+	}
+	const auto token = state->token;
+	const auto weak = base::make_weak(this);
+	_provider->requestBatch(
+		std::move(requests),
+		state->to,
+		[=](int index, Ui::TranslateProviderResult result) {
+			if (!weak
+				|| !_buttonRequestInProcess
+				|| (_buttonRequestToken != token)) {
+				return;
+			}
+			if (index < 0 || index >= count || !result.text) {
+				return;
+			}
+			const auto &key = state->uniqueTexts[offset + index];
+			const auto translated = result.text->text.trimmed();
+			if (!translated.isEmpty()) {
+				state->translated.insert_or_assign(key, translated);
+				Ayu::Translator::StoreInlineButtonCache(
+					state->provider,
+					state->to,
+					key,
+					translated);
+			}
+		},
+		[=] {
+			if (!weak
+				|| !_buttonRequestInProcess
+				|| (_buttonRequestToken != token)) {
+				return;
+			}
+			sendButtonBatchChunk(state, offset + count);
+		});
+}
+
+void TranslateTracker::finishButtonBatch(const ButtonBatchState &state) {
+	using namespace Ayu::Translator;
+	_buttonRequestInProcess = false;
+	_buttonRequested.clear();
+	const auto owner = &_history->owner();
+	for (const auto &pending : state.items) {
+		const auto item = owner->message(pending.id);
+		if (!item) {
+			continue;
+		}
+		auto results = pending.results;
+		if (const auto markup = item->inlineReplyMarkup()) {
+			for (const auto &row : markup->data.rows) {
+				for (const auto &button : row) {
+					if (!IsTranslatableInlineButton(button)) {
+						continue;
+					}
+					const auto key = PrepareInlineButtonTextForTranslation(
+						button);
+					const auto it = state.translated.find(key);
+					if (it == end(state.translated)) {
+						continue;
+					}
+					const auto normalized
+						= NormalizeTranslatedInlineButtonText(
+							button,
+							it->second);
+					if (!normalized.isEmpty()) {
+						results.insert_or_assign(key, normalized);
+					}
+				}
+			}
+		}
+		item->inlineButtonsTranslationDone(
+			state.to,
+			pending.version,
+			std::move(results));
+	}
+	requestSomeButtons();
+}
+
 void TranslateTracker::applyLimit() {
 	const auto generationProjection = [](const auto &pair) {
 		return pair.second.generation;
@@ -474,6 +867,13 @@ void TranslateTracker::applyLimit() {
 						item->translationShowRequiresRequest({});
 					}
 					_itemsToRequest.erase(j);
+				}
+				if (const auto k = _buttonItemsToRequest.find(i->first)
+					; k != end(_buttonItemsToRequest)) {
+					if (const auto item = owner->message(i->first)) {
+						item->cancelInlineButtonsTranslationRequest();
+					}
+					_buttonItemsToRequest.erase(k);
 				}
 				i = _itemsForRecognize.erase(i);
 			} else {
