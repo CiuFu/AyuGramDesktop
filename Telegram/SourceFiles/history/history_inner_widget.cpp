@@ -3551,11 +3551,14 @@ void HistoryInner::showContextMenu(QContextMenuEvent *e, bool showFromTouch) {
 			manualActive
 				? tr::lng_translate_show_original(tr::now)
 				: tr::ayu_ContextTranslateInPlace(tr::now),
-			[=] {
-				if (const auto target = session().data().message(itemId)) {
+			crl::guard(this, [=] {
+				if (!_translateTracker) {
+					return;
+				}
+				if (const auto target = session->data().message(itemId)) {
 					_translateTracker->toggleManualTranslation(target);
 				}
-			},
+			}),
 			&st::menuIconTranslate);
 	};
 	const auto lnkPhoto = link
