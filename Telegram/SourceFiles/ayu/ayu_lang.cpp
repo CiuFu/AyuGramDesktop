@@ -83,6 +83,32 @@ void ApplyBuiltinFallbacks(const QJsonObject &json) {
 		apply(
 			u"ContextTranslateInPlace"_q,
 			u"\u7ffb\u8bd1\u6d88\u606f"_q);
+		apply(
+			u"SilenceChat"_q,
+			u"\u9759\u9ed8\u63a5\u6536"_q);
+		apply(
+			u"UnsilenceChat"_q,
+			u"\u6062\u590d\u63a5\u6536"_q);
+		apply(
+			u"SilencedChats"_q,
+			u"\u5df2\u9759\u9ed8\u7684\u7fa4\u7ec4\u548c\u9891\u9053"_q);
+		apply(
+			u"SilencedChatsEmpty"_q,
+			u"\u6682\u65e0\u5df2\u9759\u9ed8\u7684\u7fa4\u7ec4\u6216"
+			u"\u9891\u9053\u3002"_q);
+		apply(
+			u"SilencedBarText"_q,
+			u"\u6b64\u5bf9\u8bdd\u5df2\u9759\u9ed8\uff0c\u6682\u505c"
+			u"\u63a5\u6536\u65b0\u6d88\u606f \u00b7 \u70b9\u51fb\u6062"
+			u"\u590d\u63a5\u6536"_q);
+		apply(
+			u"SilenceChatToast"_q,
+			u"\u5df2\u9759\u9ed8\u63a5\u6536\u5e76\u79fb\u5165\u5f52"
+			u"\u6863"_q);
+		apply(
+			u"UnsilenceChatToast"_q,
+			u"\u5df2\u6062\u590d\u63a5\u6536\u6b64\u5bf9\u8bdd\u7684"
+			u"\u65b0\u6d88\u606f"_q);
 	} else if (langId == u"zh-hant"_q) {
 		apply(
 			u"TranslateInlineButtons"_q,
@@ -90,9 +116,42 @@ void ApplyBuiltinFallbacks(const QJsonObject &json) {
 		apply(
 			u"ContextTranslateInPlace"_q,
 			u"\u7ffb\u8b6f\u8a0a\u606f"_q);
+		apply(
+			u"SilenceChat"_q,
+			u"\u975c\u9ed8\u63a5\u6536"_q);
+		apply(
+			u"UnsilenceChat"_q,
+			u"\u6062\u5fa9\u63a5\u6536"_q);
+		apply(
+			u"SilencedChats"_q,
+			u"\u5df2\u975c\u9ed8\u7684\u7fa4\u7d44\u548c\u983b\u9053"_q);
+		apply(
+			u"SilencedChatsEmpty"_q,
+			u"\u66ab\u7121\u5df2\u975c\u9ed8\u7684\u7fa4\u7d44\u6216"
+			u"\u983b\u9053\u3002"_q);
+		apply(
+			u"SilencedBarText"_q,
+			u"\u6b64\u5c0d\u8a71\u5df2\u975c\u9ed8\uff0c\u66ab\u505c"
+			u"\u63a5\u6536\u65b0\u8a0a\u606f \u00b7 \u9ede\u64ca\u6062"
+			u"\u5fa9\u63a5\u6536"_q);
+		apply(
+			u"SilenceChatToast"_q,
+			u"\u5df2\u975c\u9ed8\u63a5\u6536\u4e26\u79fb\u5165\u5c01"
+			u"\u5b58"_q);
+		apply(
+			u"UnsilenceChatToast"_q,
+			u"\u5df2\u6062\u5fa9\u63a5\u6536\u6b64\u5c0d\u8a71\u7684"
+			u"\u65b0\u8a0a\u606f"_q);
 	} else {
 		apply(u"TranslateInlineButtons"_q, QString());
 		apply(u"ContextTranslateInPlace"_q, QString());
+		apply(u"SilenceChat"_q, QString());
+		apply(u"UnsilenceChat"_q, QString());
+		apply(u"SilencedChats"_q, QString());
+		apply(u"SilencedChatsEmpty"_q, QString());
+		apply(u"SilencedBarText"_q, QString());
+		apply(u"SilenceChatToast"_q, QString());
+		apply(u"UnsilenceChatToast"_q, QString());
 	}
 }
 

@@ -236,6 +236,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ayu/features/filters/filters_cache_controller.h"
 #include "ayu/features/forward/ayu_forward.h"
 #include "ayu/features/message_shot/message_shot.h"
+#include "ayu/features/silence/silenced_chats.h"
 #include "ayu/utils/telegram_helpers.h"
 #include "boxes/abstract_box.h"
 
@@ -2421,6 +2422,9 @@ void HistoryWidget::orderWidgets() {
 	if (_paysStatus) {
 		_paysStatus->bar().raise();
 	}
+	if (_silencedBar) {
+		_silencedBar->raise();
+	}
 	if (_translateBar) {
 		_translateBar->raise();
 	}
@@ -3642,6 +3646,8 @@ void HistoryWidget::showHistory(
 		_sponsoredMessageBar = nullptr;
 		_pinnedBar = nullptr;
 		_hidingPinnedBar = nullptr;
+		_silencedBar = nullptr;
+		_silencedBarHeight = 0;
 		_translateBar = nullptr;
 		_pinnedTracker = nullptr;
 		_groupCallBar = nullptr;
@@ -3847,6 +3853,7 @@ void HistoryWidget::showHistory(
 
 		_updateHistoryItems.cancel();
 
+		setupSilencedBar();
 		setupTranslateBar();
 		setupPinnedTracker();
 		setupGroupCallBar();
@@ -6685,6 +6692,9 @@ void HistoryWidget::showAnimated(
 	if (_pinnedBar) {
 		_pinnedBar->finishAnimating();
 	}
+	if (_silencedBar) {
+		_silencedBar->finishAnimating();
+	}
 	if (_translateBar) {
 		_translateBar->finishAnimating();
 	}
@@ -6733,6 +6743,9 @@ void HistoryWidget::showFinished() {
 	if (_pinnedBar) {
 		_pinnedBar->finishAnimating();
 	}
+	if (_silencedBar) {
+		_silencedBar->finishAnimating();
+	}
 	if (_translateBar) {
 		_translateBar->finishAnimating();
 	}
@@ -6768,6 +6781,9 @@ void HistoryWidget::doneShow() {
 	checkSponsoredMessageBar();
 	if (_sponsoredMessageBar) {
 		_sponsoredMessageBar->finishAnimating();
+	}
+	if (_silencedBar) {
+		_silencedBar->finishAnimating();
 	}
 	if (_translateBar) {
 		_translateBar->finishAnimating();
@@ -8755,8 +8771,14 @@ void HistoryWidget::updateControlsGeometry() {
 		_sponsoredMessageBar->move(0, sponsoredMessageBarTop);
 		_sponsoredMessageBar->resizeToWidth(innerWidth);
 	}
-	const auto translateTop = sponsoredMessageBarTop
+	const auto silencedTop = sponsoredMessageBarTop
 		+ (_sponsoredMessageBar ? _sponsoredMessageBar->height() : 0);
+	if (_silencedBar) {
+		_silencedBar->move(0, silencedTop);
+		_silencedBar->resizeToWidth(innerWidth);
+	}
+	const auto translateTop = silencedTop
+		+ (_silencedBar ? _silencedBar->height() : 0);
 	if (_translateBar) {
 		_translateBar->move(0, translateTop);
 		_translateBar->resizeToWidth(innerWidth);
@@ -9050,6 +9072,9 @@ void HistoryWidget::updateHistoryGeometry(
 		- subsectionTabsTop
 		- (_subsectionTabs ? _subsectionTabs->topSkip() : 0)
 		- (_subsectionTabs ? _subsectionTabs->bottomSkip() : 0);
+	if (_silencedBar) {
+		newScrollHeight -= _silencedBar->height();
+	}
 	if (_translateBar) {
 		newScrollHeight -= _translateBar->height();
 	}
@@ -10162,6 +10187,40 @@ void HistoryWidget::checkLastPinnedClickedIdReset(
 		_minPinnedId = std::nullopt;
 		updatePinnedViewer();
 	}
+}
+
+void HistoryWidget::setupSilencedBar() {
+	Expects(_history != nullptr);
+
+	if (!Ayu::Silence::CanSilencePeer(_peer)) {
+		return;
+	}
+	_silencedBar = std::make_unique<Ayu::Silence::SilencedBar>(
+		_topBars.get(),
+		controller(),
+		_history);
+
+	controller()->adaptive().oneColumnValue(
+	) | rpl::on_next([=, raw = _silencedBar.get()](bool one) {
+		raw->setShadowGeometryPostprocess([=](QRect geometry) {
+			if (!one) {
+				geometry.setLeft(geometry.left() + st::lineWidth);
+			}
+			return geometry;
+		});
+	}, _silencedBar->lifetime());
+
+	_silencedBarHeight = _silencedBar->height();
+	_silencedBar->heightValue(
+	) | rpl::on_next([=](int height) {
+		_topDelta = _preserveScrollTop ? 0 : (height - _silencedBarHeight);
+		_silencedBarHeight = height;
+		updateHistoryGeometry();
+		updateControlsGeometry();
+		_topDelta = 0;
+	}, _silencedBar->lifetime());
+
+	orderWidgets();
 }
 
 void HistoryWidget::setupTranslateBar() {

@@ -108,6 +108,7 @@ namespace Test {
 #include "ayu/ayu_settings.h"
 #include "ayu/data/messages_storage.h"
 #include "ayu/features/filters/filters_controller.h"
+#include "ayu/features/silence/silenced_chats.h"
 #include "ayu/utils/telegram_helpers.h"
 
 
@@ -3704,7 +3705,10 @@ HistoryItem *Session::addNewMessage(
 		MessageFlags localFlags,
 		NewMessageType type) {
 	const auto peerId = PeerFromMessage(data);
-	if (!peerId || data.type() == mtpc_messageEmpty) {
+	if (!peerId
+		|| data.type() == mtpc_messageEmpty
+		|| (type == NewMessageType::Unread
+			&& Ayu::Silence::IsSilenced(peerId))) {
 		return nullptr;
 	}
 

@@ -90,6 +90,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 // AyuGram includes
 #include "ayu/ayu_settings.h"
 #include "ayu/ayu_state.h"
+#include "ayu/features/silence/silenced_chats.h"
 
 
 namespace {
@@ -1720,12 +1721,12 @@ void History::newItemAdded(not_null<HistoryItem*> item, NewAddType type) {
 		.item = item,
 		.type = Data::ItemNotificationType::Message,
 	};
-	if (item->showNotification()) {
+	if (item->showNotification() && !Ayu::Silence::IsSilenced(peer->id)) {
 		item->notificationThread()->pushNotification(notification);
 	}
 	owner().notifyNewItemAdded(item);
 	const auto stillShow = item->showNotification(); // Could be read already.
-	if (stillShow) {
+	if (stillShow && !Ayu::Silence::IsSilenced(peer->id)) {
 		Core::App().notifications().schedule(notification);
 	}
 	if (item->out()) {
@@ -2642,7 +2643,7 @@ int History::chatListNameVersion() const {
 }
 
 void History::hasUnreadMentionChanged(bool has) {
-	if (isForum()) {
+	if (isForum() || Ayu::Silence::IsSilenced(peer->id)) {
 		return;
 	}
 	auto was = chatListUnreadState();
@@ -2655,7 +2656,7 @@ void History::hasUnreadMentionChanged(bool has) {
 }
 
 void History::hasUnreadReactionChanged(bool has) {
-	if (isForum()) {
+	if (isForum() || Ayu::Silence::IsSilenced(peer->id)) {
 		return;
 	}
 	auto was = chatListUnreadState();
@@ -2669,7 +2670,7 @@ void History::hasUnreadReactionChanged(bool has) {
 }
 
 void History::hasUnreadPollVoteChanged(bool has) {
-	if (isForum()) {
+	if (isForum() || Ayu::Silence::IsSilenced(peer->id)) {
 		return;
 	}
 	auto was = chatListUnreadState();
@@ -2695,6 +2696,9 @@ void History::applyPinnedUpdate(const MTPDupdateDialogPinned &data) {
 }
 
 TimeId History::adjustedChatListTimeId() const {
+	if (const auto frozen = Ayu::Silence::FrozenTimeId(peer->id)) {
+		return frozen;
+	}
 	const auto result = std::max(chatListTimeId(), topMessageHintDate());
 	if (const auto channel = peer->asChannel()) {
 		if (channel->isCommunity()) {
@@ -2852,6 +2856,9 @@ History *History::migrateSibling() const {
 }
 
 Dialogs::UnreadState History::chatListUnreadState() const {
+	if (Ayu::Silence::IsSilenced(peer->id)) {
+		return {};
+	}
 	if (const auto forum = peer->forum()) {
 		return AdjustedForumUnreadState(forum->topicsList()->unreadState());
 	} else if (const auto monoforum = peer->monoforum()) {
@@ -2862,6 +2869,9 @@ Dialogs::UnreadState History::chatListUnreadState() const {
 }
 
 Dialogs::BadgesState History::chatListBadgesState() const {
+	if (Ayu::Silence::IsSilenced(peer->id)) {
+		return {};
+	}
 	const auto channel = peer->asChannel();
 	if (channel && channel->isCommunity()) {
 		if (const auto info = channel->communityInfo()) {
@@ -3985,8 +3995,20 @@ const Data::Thread *History::threadFor(
 		monoforumPeerId);
 }
 
+void History::refreshSilencedState(Fn<void()> toggle) {
+	{
+		const auto notifier = unreadStateChangeNotifier(true);
+		toggle();
+	}
+	if (isLinkedCommunityMember()) {
+		_communityInfo->oneUnreadStateChanged();
+	}
+	updateChatListSortPosition();
+	updateChatListEntry();
+}
+
 void History::forumChanged(Data::Forum *old) {
-	if (inChatList()) {
+	if (inChatList() && !Ayu::Silence::IsSilenced(peer->id)) {
 		notifyUnreadStateChange(old
 			? AdjustedForumUnreadState(old->topicsList()->unreadState())
 			: computeUnreadState());
@@ -3997,7 +4019,9 @@ void History::forumChanged(Data::Forum *old) {
 
 		forum->topicsList()->unreadStateChanges(
 		) | rpl::filter([=] {
-			return (_flags & Flag::IsForum) && inChatList();
+			return (_flags & Flag::IsForum)
+				&& inChatList()
+				&& !Ayu::Silence::IsSilenced(peer->id);
 		}) | rpl::map(
 			AdjustedForumUnreadState
 		) | rpl::on_next([=](const Dialogs::UnreadState &old) {
@@ -4022,7 +4046,7 @@ bool History::isForum() const {
 }
 
 void History::monoforumChanged(Data::SavedMessages *old) {
-	if (inChatList()) {
+	if (inChatList() && !Ayu::Silence::IsSilenced(peer->id)) {
 		notifyUnreadStateChange(old
 			? AdjustedForumUnreadState(
 				withMyMuted(old->chatsList()->unreadState()))
@@ -4034,7 +4058,9 @@ void History::monoforumChanged(Data::SavedMessages *old) {
 
 		monoforum->chatsList()->unreadStateChanges(
 		) | rpl::filter([=] {
-			return (_flags & Flag::IsMonoforumAdmin) && inChatList();
+			return (_flags & Flag::IsMonoforumAdmin)
+				&& inChatList()
+				&& !Ayu::Silence::IsSilenced(peer->id);
 		}) | rpl::map([=](const Dialogs::UnreadState &was) {
 			return AdjustedForumUnreadState(withMyMuted(was));
 		}) | rpl::on_next([=](const Dialogs::UnreadState &old) {

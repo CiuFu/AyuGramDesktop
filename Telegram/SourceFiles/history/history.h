@@ -439,6 +439,7 @@ public:
 		const Dialogs::Ui::PaintContext &context) const override;
 
 	void refreshChatListNameSortKey();
+	void refreshSilencedState(Fn<void()> toggle);
 
 	void setFakeChatListMessageFrom(const MTPmessages_Messages &data);
 	void checkChatListMessageRemoved(not_null<HistoryItem*> item);

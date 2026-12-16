@@ -113,6 +113,10 @@ class FieldAutocomplete;
 struct FileChosen;
 } // namespace ChatHelpers
 
+namespace Ayu::Silence {
+class SilencedBar;
+} // namespace Ayu::Silence
+
 namespace HistoryView {
 class StickerToast;
 class PaidReactionToast;
@@ -648,6 +652,7 @@ private:
 	void updateReplyEditText(not_null<HistoryItem*> item);
 
 	void updatePinnedViewer();
+	void setupSilencedBar();
 	void setupTranslateBar();
 	void setupPinnedTracker();
 	void checkPinnedBarState();
@@ -851,6 +856,9 @@ private:
 	object_ptr<Ui::IconButton> _fieldBarCancel;
 
 	std::unique_ptr<Ui::RpWidget> _topBars;
+
+	std::unique_ptr<Ayu::Silence::SilencedBar> _silencedBar;
+	int _silencedBarHeight = 0;
 
 	std::unique_ptr<HistoryView::TranslateBar> _translateBar;
 	int _translateBarHeight = 0;

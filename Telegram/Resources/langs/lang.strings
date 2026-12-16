@@ -10035,6 +10035,13 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 "ayu_SearchByIDResults" = "Found by ID";
 "ayu_ContextCopyCallbackData" = "Copy Callback Data";
 "ayu_ContextTranslateInPlace" = "Translate in Place";
+"ayu_SilenceChat" = "Silence Receiving";
+"ayu_UnsilenceChat" = "Resume Receiving";
+"ayu_SilencedChats" = "Silenced Groups & Channels";
+"ayu_SilencedChatsEmpty" = "No silenced groups or channels.";
+"ayu_SilencedBarText" = "Receiving paused · Click to resume";
+"ayu_SilenceChatToast" = "Receiving paused and chat archived.";
+"ayu_UnsilenceChatToast" = "Resumed receiving messages.";
 "ayu_RepeatMessage" = "Repeat Message";
 "ayu_RegisterURLScheme" = "Register URL Scheme";
 "ayu_PluginVersion" = "Version";

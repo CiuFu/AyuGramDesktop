@@ -1973,6 +1973,9 @@ void Filler::fillContextMenuActions() {
 		addInfo();
 	}
 	addToggleMuteSubmenu(false);
+	if (!_topic) {
+		AyuUi::AddSilenceChatAction(_peer, _controller, _addAction);
+	}
 	addToggleUnreadMark();
 	addToggleTopicClosed();
 	addToggleFolder();
@@ -2001,11 +2004,15 @@ void Filler::fillSearchResultMenuActions() {
 	}
 	addToggleArchive();
 	addToggleMuteSubmenu(false);
+	AyuUi::AddSilenceChatAction(_peer, _controller, _addAction);
 	addToggleFolder();
 }
 
 void Filler::fillHistoryActions() {
 	addToggleMuteSubmenu(true);
+	if (!_topic) {
+		AyuUi::AddSilenceChatAction(_peer, _controller, _addAction);
+	}
 	AyuUi::AddAyuGramActions(_peer, _thread, _controller, _addAction);
 	addCreateTopic();
 	addInfo();

@@ -12,6 +12,7 @@
 #include "ayu/features/filters/filters_controller.h"
 #include "ayu/features/forward/ayu_forward.h"
 #include "ayu/features/forward/ayu_forward_rich.h"
+#include "ayu/features/silence/silenced_chats.h"
 #include "ayu/ui/context_menu/menu_item_subtext.h"
 #include "ayu/ui/message_history/history_section.h"
 #include "ayu/ui/settings/filters/edit_filter.h"
@@ -536,6 +537,37 @@ void AddShadowBanAction(
 		.handler = toggleShadowBan,
 		.icon = shadowBanned ? &st::menuIconShowInChat : &st::menuIconStealth,
 	});
+}
+
+void AddSilenceChatAction(
+		PeerData *peerData,
+		not_null<Window::SessionController*> controller,
+		const Window::PeerMenuCallback &addCallback) {
+	if (!Ayu::Silence::CanSilencePeer(peerData)) {
+		return;
+	}
+	const auto silenced = Ayu::Silence::IsSilenced(peerData->id);
+	if (!silenced) {
+		if (const auto chat = peerData->asChat(); chat && !chat->amIn()) {
+			return;
+		} else if (const auto ch = peerData->asChannel()
+			; ch && !ch->amIn()) {
+			return;
+		}
+	}
+	const auto history = peerData->owner().history(peerData);
+	const auto weakController = base::make_weak(controller);
+	addCallback(
+		silenced
+			? tr::ayu_UnsilenceChat(tr::now)
+			: tr::ayu_SilenceChat(tr::now),
+		[=] {
+			Ayu::Silence::SetSilenced(
+				history,
+				!silenced,
+				weakController.get());
+		},
+		silenced ? &st::menuIconUnmute : &st::menuIconMute);
 }
 
 void AddDeleteOwnMessagesAction(

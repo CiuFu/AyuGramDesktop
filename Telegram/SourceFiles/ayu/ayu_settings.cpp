@@ -527,6 +527,34 @@ void AyuSettings::removeShadowBan(int64 id) {
 	}
 }
 
+void AyuSettings::addSilencedPeer(uint64 peerId, int64 frozenDate) {
+	const auto [it, inserted] = _silencedPeers.emplace(peerId, frozenDate);
+	if (!inserted) {
+		if (it->second == frozenDate) {
+			return;
+		}
+		it->second = frozenDate;
+	}
+	_silencedPeersChanges.fire({});
+	save();
+}
+
+void AyuSettings::removeSilencedPeer(uint64 peerId) {
+	if (_silencedPeers.erase(peerId) > 0) {
+		_silencedPeersChanges.fire({});
+		save();
+	}
+}
+
+bool AyuSettings::isPeerSilenced(uint64 peerId) const {
+	return _silencedPeers.contains(peerId);
+}
+
+int64 AyuSettings::silencedPeerDate(uint64 peerId) const {
+	const auto it = _silencedPeers.find(peerId);
+	return (it != _silencedPeers.end()) ? it->second : 0;
+}
+
 void AyuSettings::validate() {
 	AyuSettings defaults;
 	auto modified = false;
@@ -1159,9 +1187,14 @@ void to_json(nlohmann::json &j, const AyuSettings &s) {
 	for (const auto &[key, value] : s._ghostAccounts) {
 		ghostAccounts[std::to_string(key)] = *value;
 	}
+	auto silencedPeers = nlohmann::json::object();
+	for (const auto &[key, value] : s._silencedPeers) {
+		silencedPeers[std::to_string(key)] = value;
+	}
 
 	j = nlohmann::json{
 		{"ghostModeSettings", ghostAccounts},
+		{"silencedPeers", silencedPeers},
 		{"useGlobalGhostMode", s._useGlobalGhostMode.current()},
 		{"saveDeletedMessages", s._saveDeletedMessages.current()},
 		{"saveMessagesHistory", s._saveMessagesHistory.current()},
@@ -1276,6 +1309,18 @@ void from_json(const nlohmann::json &j, AyuSettings &s) {
 				account = std::make_unique<GhostModeAccountSettings>();
 			}
 			from_json(value, *account);
+		}
+	}
+
+	const auto silencedPeers = j.find("silencedPeers");
+	if (silencedPeers != j.end() && silencedPeers->is_object()) {
+		s._silencedPeers.clear();
+		for (const auto &[key, value] : silencedPeers->items()) {
+			auto ok = false;
+			const auto peerId = QString::fromStdString(key).toULongLong(&ok);
+			if (ok && value.is_number_integer()) {
+				s._silencedPeers[peerId] = value.get<int64>();
+			}
 		}
 	}
 

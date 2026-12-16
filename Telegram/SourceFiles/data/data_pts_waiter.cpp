@@ -8,6 +8,11 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_pts_waiter.h"
 
 #include "api/api_updates.h"
+#include "data/data_channel.h"
+
+// AyuGram includes
+#include "ayu/features/silence/silenced_chats.h"
+
 
 PtsWaiter::PtsWaiter(not_null<Api::Updates*> owner) : _owner(owner) {
 }
@@ -31,6 +36,9 @@ void PtsWaiter::setWaitingForSkipped(ChannelData *channel, crl::time ms) {
 
 void PtsWaiter::setWaitingForShortPoll(ChannelData *channel, crl::time ms) {
 	if (ms >= 0) {
+		if (channel && Ayu::Silence::IsSilenced(channel->id)) {
+			return;
+		}
 		_owner->ptsWaiterStartTimerFor(channel, ms);
 		_waitingForShortPoll = true;
 	} else {
@@ -124,6 +132,9 @@ bool PtsWaiter::updateAndApply(
 		int32 pts,
 		int32 count,
 		const MTPUpdates &updates) {
+	if (channel && Ayu::Silence::IsSilenced(channel->id)) {
+		return false;
+	}
 	if (!updated(channel, pts, count, updates)) {
 		return false;
 	}
@@ -142,6 +153,9 @@ bool PtsWaiter::updateAndApply(
 		int32 pts,
 		int32 count,
 		const MTPUpdate &update) {
+	if (channel && Ayu::Silence::IsSilenced(channel->id)) {
+		return false;
+	}
 	if (!updated(channel, pts, count, update)) {
 		return false;
 	}
@@ -159,6 +173,9 @@ bool PtsWaiter::updateAndApply(
 		ChannelData *channel,
 		int32 pts,
 		int32 count) {
+	if (channel && Ayu::Silence::IsSilenced(channel->id)) {
+		return false;
+	}
 	if (!updated(channel, pts, count)) {
 		return false;
 	}

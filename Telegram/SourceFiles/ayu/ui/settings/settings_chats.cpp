@@ -7,6 +7,7 @@
 #include "ayu/ui/settings/settings_chats.h"
 
 #include "lang_auto.h"
+#include "ayu/features/silence/silenced_chats.h"
 #include "ayu/ui/boxes/edit_mark_box.h"
 #include "ayu/ui/components/message_preview.h"
 #include "ayu/ui/settings/ayu_builder.h"
@@ -91,8 +92,27 @@ void BuildStickersAndEmoji(SectionBuilder &builder, AyuSectionBuilder &ayu) {
 
 void BuildGroupsAndChannels(SectionBuilder &builder, AyuSectionBuilder &ayu) {
 	const auto settings = &AyuSettings::getInstance();
+	const auto controller = builder.controller();
 
 	builder.addSubsectionTitle(tr::lng_premium_double_limits_subtitle_channels());
+
+	auto silencedCount = rpl::single(
+		rpl::empty
+	) | rpl::then(
+		AyuSettings::getInstance().silencedPeersChanges()
+	) | rpl::map([] {
+		const auto count = AyuSettings::getInstance().silencedPeers().size();
+		return count ? QString::number(count) : QString();
+	});
+	builder.addButton({
+		.id = u"ayu/silencedChats"_q,
+		.title = tr::ayu_SilencedChats(),
+		.st = &st::settingsButtonNoIcon,
+		.label = std::move(silencedCount),
+		.onClick = [=] {
+			Ayu::Silence::ShowSilencedChatsBox(controller);
+		},
+	});
 
 	static constexpr auto kBottomButtons = std::array{
 		ChannelBottomButton::Hidden,

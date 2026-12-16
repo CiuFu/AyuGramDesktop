@@ -35,6 +35,10 @@ void AddJumpToBeginningAction(
 void AddShadowBanAction(
 	PeerData *peerData,
 	const Window::PeerMenuCallback &addCallback);
+void AddSilenceChatAction(
+	PeerData *peerData,
+	not_null<Window::SessionController*> controller,
+	const Window::PeerMenuCallback &addCallback);
 void AddOpenChannelAction(
 	PeerData *peerData,
 	not_null<Window::SessionController*> sessionController,

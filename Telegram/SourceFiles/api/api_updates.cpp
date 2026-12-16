@@ -83,6 +83,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 // AyuGram includes
 #include "ayu/ayu_settings.h"
 #include "ayu/ayu_worker.h"
+#include "ayu/features/silence/silenced_chats.h"
 
 
 namespace Api {
@@ -425,6 +426,12 @@ void Updates::channelDifferenceDone(
 		not_null<ChannelData*> channel,
 		const MTPupdates_ChannelDifference &difference) {
 	_channelFailDifferenceTimeout.remove(channel);
+	if (Ayu::Silence::IsSilenced(channel->id)) {
+		channel->ptsSetRequesting(false);
+		channel->ptsInit(0);
+		channel->ptsSetWaitingForShortPoll(-1);
+		return;
+	}
 
 	const auto timeout = difference.match([&](const auto &data) {
 		return data.vtimeout().value_or_empty();
@@ -511,6 +518,12 @@ void Updates::feedChannelDifference(
 void Updates::channelDifferenceFail(
 		not_null<ChannelData*> channel,
 		const MTP::Error &error) {
+	if (Ayu::Silence::IsSilenced(channel->id)) {
+		channel->ptsSetRequesting(false);
+		channel->ptsInit(0);
+		channel->ptsSetWaitingForShortPoll(-1);
+		return;
+	}
 	LOG(("RPC Error in getChannelDifference: %1 %2: %3").arg(
 		QString::number(error.code()),
 		error.type(),
@@ -521,6 +534,9 @@ void Updates::channelDifferenceFail(
 void Updates::applyChannelTopMessageHint(
 		not_null<ChannelData*> channel,
 		const MTPDupdateChannelTooLong &data) {
+	if (Ayu::Silence::IsSilenced(channel->id)) {
+		return;
+	}
 	const auto id = MsgId(data.vlast_msg_id().value_or_empty());
 	const auto date = TimeId(data.vlast_msg_date().value_or_empty());
 	if (!IsServerMsgId(id) || (date <= 0) || !channel->amIn()) {
@@ -815,7 +831,9 @@ void Updates::getChannelDifference(
 		_whenGetDiffByPts.remove(channel);
 	}
 
-	if (!channel->ptsInited() || channel->ptsRequesting()) {
+	if (Ayu::Silence::IsSilenced(channel->id)
+		|| !channel->ptsInited()
+		|| channel->ptsRequesting()) {
 		return;
 	}
 
@@ -864,8 +882,10 @@ void Updates::addActiveChat(rpl::producer<PeerData*> chat) {
 				}
 			}
 			if (const auto channel = peer ? peer->asChannel() : nullptr) {
-				channel->ptsSetWaitingForShortPoll(
-					kWaitForChannelGetDifference);
+				if (!Ayu::Silence::IsSilenced(channel->id)) {
+					channel->ptsSetWaitingForShortPoll(
+						kWaitForChannelGetDifference);
+				}
 			}
 		}
 	}, [=] {
@@ -886,6 +906,9 @@ void Updates::requestChannelRangeDifference(not_null<History*> history) {
 	const auto channel = history->peer->asChannel();
 	if (const auto requestId = _rangeDifferenceRequests.take(channel)) {
 		api().request(*requestId).cancel();
+	}
+	if (Ayu::Silence::IsSilenced(channel->id)) {
+		return;
 	}
 	const auto range = history->rangeForDifferenceRequest();
 	if (!(range.from < range.till) || !channel->pts()) {
@@ -1357,6 +1380,9 @@ void Updates::applyUpdatesNoPtsCheck(const MTPUpdates &updates) {
 
 	case mtpc_updateShortChatMessage: {
 		const auto &d = updates.c_updateShortChatMessage();
+		if (Ayu::Silence::IsSilenced(peerFromChat(d.vchat_id()))) {
+			break;
+		}
 		const auto flags = mtpCastFlags(d.vflags().v)
 			| MTPDmessage::Flag::f_from_id;
 		_session->data().addNewMessage(
@@ -1413,6 +1439,9 @@ void Updates::applyUpdateNoPtsCheck(const MTPUpdate &update) {
 	switch (update.type()) {
 	case mtpc_updateNewMessage: {
 		const auto &d = update.c_updateNewMessage();
+		if (Ayu::Silence::IsSilenced(PeerFromMessage(d.vmessage()))) {
+			break;
+		}
 		auto needToAdd = true;
 		if (d.vmessage().type() == mtpc_message) { // index forwarded messages to links _overview
 			const auto &data = d.vmessage().c_message();
@@ -1459,6 +1488,9 @@ void Updates::applyUpdateNoPtsCheck(const MTPUpdate &update) {
 	case mtpc_updateReadHistoryInbox: {
 		const auto &d = update.c_updateReadHistoryInbox();
 		const auto peer = peerFromMTP(d.vpeer());
+		if (Ayu::Silence::IsSilenced(peer)) {
+			break;
+		}
 		if (const auto history = _session->data().historyLoaded(peer)) {
 			const auto rootId = d.vtop_msg_id().value_or_empty();
 			if (history->peer->forumTopicFor(rootId)) {
@@ -1519,6 +1551,9 @@ void Updates::applyUpdateNoPtsCheck(const MTPUpdate &update) {
 
 	case mtpc_updateNewChannelMessage: {
 		const auto &d = update.c_updateNewChannelMessage();
+		if (Ayu::Silence::IsSilenced(PeerFromMessage(d.vmessage()))) {
+			break;
+		}
 		auto needToAdd = true;
 		if (d.vmessage().type() == mtpc_message) { // index forwarded messages to links _overview
 			const auto &data = d.vmessage().c_message();
@@ -1538,12 +1573,18 @@ void Updates::applyUpdateNoPtsCheck(const MTPUpdate &update) {
 
 	case mtpc_updateEditChannelMessage: {
 		const auto &d = update.c_updateEditChannelMessage();
+		if (Ayu::Silence::IsSilenced(PeerFromMessage(d.vmessage()))) {
+			break;
+		}
 		_session->data().updateEditedMessage(d.vmessage());
 	} break;
 
 	case mtpc_updatePinnedChannelMessages: {
 		const auto &d = update.c_updatePinnedChannelMessages();
 		const auto peerId = peerFromChannel(d.vchannel_id());
+		if (Ayu::Silence::IsSilenced(peerId)) {
+			break;
+		}
 		for (const auto &msgId : d.vmessages().v) {
 			const auto item = session().data().message(peerId, msgId.v);
 			if (item) {
@@ -1563,6 +1604,9 @@ void Updates::applyUpdateNoPtsCheck(const MTPUpdate &update) {
 
 	case mtpc_updateEditMessage: {
 		const auto &d = update.c_updateEditMessage();
+		if (Ayu::Silence::IsSilenced(PeerFromMessage(d.vmessage()))) {
+			break;
+		}
 		_session->data().updateEditedMessage(d.vmessage());
 	} break;
 
@@ -1578,14 +1622,21 @@ void Updates::applyUpdateNoPtsCheck(const MTPUpdate &update) {
 
 	case mtpc_updateDeleteChannelMessages: {
 		const auto &d = update.c_updateDeleteChannelMessages();
+		const auto peerId = peerFromChannel(d.vchannel_id().v);
+		if (Ayu::Silence::IsSilenced(peerId)) {
+			break;
+		}
 		_session->data().processMessagesDeleted(
-			peerFromChannel(d.vchannel_id().v),
+			peerId,
 			d.vmessages().v);
 	} break;
 
 	case mtpc_updatePinnedMessages: {
 		const auto &d = update.c_updatePinnedMessages();
 		const auto peerId = peerFromMTP(d.vpeer());
+		if (Ayu::Silence::IsSilenced(peerId)) {
+			break;
+		}
 		for (const auto &msgId : d.vmessages().v) {
 			const auto item = session().data().message(peerId, msgId.v);
 			if (item) {
@@ -1676,13 +1727,16 @@ void Updates::applyUpdates(
 
 	case mtpc_updateShortChatMessage: {
 		const auto &d = updates.c_updateShortChatMessage();
-		if (!DataIsLoaded(&_session->data(), d)) {
-			MTP_LOG(0, ("getDifference "
-				"{ good - after not all data loaded in updateShortChatMessage }%1"
-			).arg(_session->mtp().isTestMode() ? " TESTMODE" : ""));
-			return getDifference();
+		if (!Ayu::Silence::IsSilenced(peerFromChat(d.vchat_id()))) {
+			if (!DataIsLoaded(&_session->data(), d)) {
+				MTP_LOG(0, ("getDifference "
+					"{ good - after not all data loaded in "
+					"updateShortChatMessage }%1"
+				).arg(_session->mtp().isTestMode() ? " TESTMODE" : ""));
+				return getDifference();
+			}
+			_session->data().fillMessagePeers(d);
 		}
-		_session->data().fillMessagePeers(d);
 		if (updateAndApply(d.vpts().v, d.vpts_count().v, updates)) {
 			// Update date as well.
 			setState(0, d.vdate().v, _updatesQts, _updatesSeq);
@@ -1741,12 +1795,14 @@ void Updates::feedUpdate(const MTPUpdate &update) {
 		const auto &d = update.c_updateNewMessage();
 		if (!requestingDifference()) {
 			const auto peerId = PeerFromMessage(d.vmessage());
-			const auto peer = session().data().peerLoaded(peerId);
-			if (peerId && !peer) {
-				MTP_LOG(0, ("getDifference "
-					"{ good - getting peer for updateNewMessage }%1"
-				).arg(_session->mtp().isTestMode() ? " TESTMODE" : ""));
-				return getDifference();
+			if (!Ayu::Silence::IsSilenced(peerId)) {
+				const auto peer = session().data().peerLoaded(peerId);
+				if (peerId && !peer) {
+					MTP_LOG(0, ("getDifference "
+						"{ good - getting peer for updateNewMessage }%1"
+					).arg(_session->mtp().isTestMode() ? " TESTMODE" : ""));
+					return getDifference();
+				}
 			}
 		}
 		updateAndApply(d.vpts().v, d.vpts_count().v, update);
@@ -1754,7 +1810,11 @@ void Updates::feedUpdate(const MTPUpdate &update) {
 
 	case mtpc_updateNewChannelMessage: {
 		const auto &d = update.c_updateNewChannelMessage();
-		auto channel = session().data().channelLoaded(peerToChannel(PeerFromMessage(d.vmessage())));
+		const auto peerId = PeerFromMessage(d.vmessage());
+		if (Ayu::Silence::IsSilenced(peerId)) {
+			return;
+		}
+		auto channel = session().data().channelLoaded(peerToChannel(peerId));
 		if (!requestingDifference() && !channel) {
 			MTP_LOG(0, ("getDifference "
 				"{ good - after not all data loaded in updateNewChannelMessage }%1"
@@ -1854,6 +1914,9 @@ void Updates::feedUpdate(const MTPUpdate &update) {
 
 	case mtpc_updateChannelReadMessagesContents: {
 		const auto &d = update.c_updateChannelReadMessagesContents();
+		if (Ayu::Silence::IsSilenced(peerFromChannel(d.vchannel_id()))) {
+			return;
+		}
 		auto channel = session().data().channelLoaded(d.vchannel_id());
 		if (!channel) {
 			if (!_byMinChannelTimer.isActive()) {
@@ -1893,7 +1956,11 @@ void Updates::feedUpdate(const MTPUpdate &update) {
 
 	case mtpc_updateEditChannelMessage: {
 		const auto &d = update.c_updateEditChannelMessage();
-		auto channel = session().data().channelLoaded(peerToChannel(PeerFromMessage(d.vmessage())));
+		const auto peerId = PeerFromMessage(d.vmessage());
+		if (Ayu::Silence::IsSilenced(peerId)) {
+			return;
+		}
+		auto channel = session().data().channelLoaded(peerToChannel(peerId));
 
 		if (channel && !_handlingChannelDifference) {
 			if (channel->ptsRequesting()) { // skip global updates while getting channel difference
@@ -1909,6 +1976,9 @@ void Updates::feedUpdate(const MTPUpdate &update) {
 
 	case mtpc_updatePinnedChannelMessages: {
 		const auto &d = update.c_updatePinnedChannelMessages();
+		if (Ayu::Silence::IsSilenced(peerFromChannel(d.vchannel_id()))) {
+			return;
+		}
 		auto channel = session().data().channelLoaded(d.vchannel_id());
 
 		if (channel && !_handlingChannelDifference) {
@@ -1926,6 +1996,9 @@ void Updates::feedUpdate(const MTPUpdate &update) {
 	case mtpc_updateMessageReactions: {
 		const auto &d = update.c_updateMessageReactions();
 		const auto peer = peerFromMTP(d.vpeer());
+		if (Ayu::Silence::IsSilenced(peer)) {
+			return;
+		}
 		if (const auto history = session().data().historyLoaded(peer)) {
 			const auto item = session().data().message(
 				peer,
@@ -1969,6 +2042,9 @@ void Updates::feedUpdate(const MTPUpdate &update) {
 	case mtpc_updateReadChannelInbox: {
 		const auto &d = update.c_updateReadChannelInbox();
 		const auto peer = peerFromChannel(d.vchannel_id().v);
+		if (Ayu::Silence::IsSilenced(peer)) {
+			return;
+		}
 		if (const auto history = session().data().historyLoaded(peer)) {
 			history->applyInboxReadUpdate(
 				d.vfolder_id().value_or_empty(),
@@ -2000,6 +2076,9 @@ void Updates::feedUpdate(const MTPUpdate &update) {
 		data.vpeer().match(
 		[&](const MTPDdialogPeer &dialog) {
 			const auto id = peerFromMTP(dialog.vpeer());
+			if (Ayu::Silence::IsSilenced(id)) {
+				return;
+			}
 			if (const auto history = session().data().historyLoaded(id)) {
 				history->setUnreadMark(data.is_unread());
 			}
@@ -2029,6 +2108,9 @@ void Updates::feedUpdate(const MTPUpdate &update) {
 
 	case mtpc_updateDeleteChannelMessages: {
 		const auto &d = update.c_updateDeleteChannelMessages();
+		if (Ayu::Silence::IsSilenced(peerFromChannel(d.vchannel_id()))) {
+			return;
+		}
 		auto channel = session().data().channelLoaded(d.vchannel_id());
 
 		if (channel && !_handlingChannelDifference) {
@@ -2104,6 +2186,9 @@ void Updates::feedUpdate(const MTPUpdate &update) {
 
 	case mtpc_updateChannelWebPage: {
 		const auto &d = update.c_updateChannelWebPage();
+		if (Ayu::Silence::IsSilenced(peerFromChannel(d.vchannel_id()))) {
+			return;
+		}
 
 		// Update web page anyway.
 		session().data().processWebpage(d.vwebpage());
@@ -2126,6 +2211,9 @@ void Updates::feedUpdate(const MTPUpdate &update) {
 		const auto &d = update.c_updateMessagePoll();
 		const auto tlPeer = d.vpeer();
 		const auto peer = tlPeer ? peerFromMTP(*tlPeer) : PeerId();
+		if (peer && Ayu::Silence::IsSilenced(peer)) {
+			return;
+		}
 		const auto msgId = MsgId(d.vmsg_id().value_or_empty());
 		const auto wasRecentVoters = session().data().pollRecentVoters(
 			d.vpoll_id().v);
@@ -2185,8 +2273,12 @@ void Updates::feedUpdate(const MTPUpdate &update) {
 
 	case mtpc_updateChatUserTyping: {
 		const auto &d = update.c_updateChatUserTyping();
+		const auto peerId = peerFromChat(d.vchat_id());
+		if (Ayu::Silence::IsSilenced(peerId)) {
+			return;
+		}
 		handleSendActionUpdate(
-			peerFromChat(d.vchat_id()),
+			peerId,
 			0,
 			peerFromMTP(d.vfrom_id()),
 			d.vaction());
@@ -2194,8 +2286,12 @@ void Updates::feedUpdate(const MTPUpdate &update) {
 
 	case mtpc_updateChannelUserTyping: {
 		const auto &d = update.c_updateChannelUserTyping();
+		const auto peerId = peerFromChannel(d.vchannel_id());
+		if (Ayu::Silence::IsSilenced(peerId)) {
+			return;
+		}
 		handleSendActionUpdate(
-			peerFromChannel(d.vchannel_id()),
+			peerId,
 			d.vtop_msg_id().value_or_empty(),
 			peerFromMTP(d.vfrom_id()),
 			d.vaction());
@@ -2674,6 +2770,9 @@ void Updates::feedUpdate(const MTPUpdate &update) {
 
 	case mtpc_updateChannelTooLong: {
 		const auto &d = update.c_updateChannelTooLong();
+		if (Ayu::Silence::IsSilenced(peerFromChannel(d.vchannel_id()))) {
+			return;
+		}
 		if (const auto channel = session().data().channelLoaded(d.vchannel_id())) {
 			const auto pts = d.vpts();
 			if (!pts || channel->pts() < pts->v) {
@@ -2686,6 +2785,9 @@ void Updates::feedUpdate(const MTPUpdate &update) {
 	case mtpc_updateChannelMessageViews: {
 		const auto &d = update.c_updateChannelMessageViews();
 		const auto peerId = peerFromChannel(d.vchannel_id());
+		if (Ayu::Silence::IsSilenced(peerId)) {
+			return;
+		}
 		if (const auto item = session().data().message(peerId, d.vid().v)) {
 			if (item->changeViewsCount(d.vviews().v)) {
 				session().data().notifyItemDataChange(item);
@@ -2696,6 +2798,9 @@ void Updates::feedUpdate(const MTPUpdate &update) {
 	case mtpc_updateChannelMessageForwards: {
 		const auto &d = update.c_updateChannelMessageForwards();
 		const auto peerId = peerFromChannel(d.vchannel_id());
+		if (Ayu::Silence::IsSilenced(peerId)) {
+			return;
+		}
 		if (const auto item = session().data().message(peerId, d.vid().v)) {
 			item->setForwardsCount(d.vforwards().v);
 		}
