@@ -97,6 +97,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ayu/ayu_settings.h"
 #include "ayu/features/filters/filters_controller.h"
 #include "ayu/features/message_shot/message_shot.h"
+#include "ayu/features/translator/html_parser.h"
 #include "ayu/features/translator/inline_button_translator.h"
 #include "ayu/utils/telegram_helpers.h"
 #include "ui/emoji_config.h"
@@ -3928,6 +3929,9 @@ void HistoryItem::translationDone(
 				translation->manual = false;
 			}
 		} else {
+			Ayu::Translator::Html::RestoreTranslatedLinkEntities(
+				_text,
+				result);
 			translation->text = std::move(result);
 			translation->richPage = std::move(page);
 			if (effectiveTranslationTo() == to) {

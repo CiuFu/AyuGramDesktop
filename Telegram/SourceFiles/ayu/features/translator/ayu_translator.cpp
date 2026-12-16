@@ -7,6 +7,7 @@
 #include "ayu/features/translator/ayu_translator.h"
 
 #include "api/api_text_entities.h"
+#include "ayu/features/translator/html_parser.h"
 #include "ayu/features/translator/implementations/google.h"
 #include "ayu/features/translator/implementations/microsoft.h"
 #include "ayu/features/translator/implementations/yandex.h"
@@ -229,7 +230,9 @@ mtpRequestId TranslateManager::performTranslation(Builder &req) {
 			; i < translated.size() && i < uncachedIndices.size()
 			; ++i) {
 			const auto index = uncachedIndices[i];
-			resultTexts[index] = translated[i];
+			auto fixed = translated[i];
+			Html::RestoreTranslatedLinkEntities(texts[index], fixed);
+			resultTexts[index] = fixed;
 
 			const auto &key = cacheKeys[index];
 			if (!key.isEmpty()) {
@@ -237,7 +240,7 @@ mtpRequestId TranslateManager::performTranslation(Builder &req) {
 					key,
 					CacheEntry{
 						.originalText = texts[index],
-						.translatedText = translated[i],
+						.translatedText = std::move(fixed),
 						.fromLang = fromLang,
 						.toLang = toLang,
 					});

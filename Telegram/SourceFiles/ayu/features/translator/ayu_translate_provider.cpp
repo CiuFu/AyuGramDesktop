@@ -177,7 +177,7 @@ void AyuTranslateProvider::requestBatch(
 				Api::EntitiesToMTP(
 					_session,
 					request.text.entities,
-					Api::ConvertOption::SkipLocal)));
+					Api::ConvertOption::WithLocal)));
 		}
 		manager->request(
 			_session,

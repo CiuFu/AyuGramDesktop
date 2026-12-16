@@ -14,5 +14,8 @@ namespace Ayu::Translator::Html {
 
 [[nodiscard]] QString EntitiesToHtml(const TextWithEntities &text);
 [[nodiscard]] TextWithEntities HtmlToEntities(const QString &text);
+void RestoreTranslatedLinkEntities(
+	const TextWithEntities &original,
+	TextWithEntities &translated);
 
 } // namespace Ayu::Translator::Html

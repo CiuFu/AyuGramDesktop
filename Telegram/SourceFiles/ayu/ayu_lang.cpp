@@ -43,6 +43,59 @@ constexpr auto kPostfixes = {
 	return (i != mapping.end()) ? i->second : id;
 }
 
+[[nodiscard]] QString ResolveFallbackLangId() {
+	const auto match = [](const QString &value) {
+		const auto mapped = MapLangId(value).toLower();
+		if (mapped.startsWith(u"zh-hans"_q)
+			|| mapped.contains(u"zh-cn"_q)) {
+			return u"zh-hans"_q;
+		}
+		if (mapped.startsWith(u"zh-hant"_q)
+			|| mapped.contains(u"zh-tw"_q)
+			|| mapped.contains(u"zh-hk"_q)) {
+			return u"zh-hant"_q;
+		}
+		return QString();
+	};
+	if (const auto id = match(Lang::GetInstance().id()); !id.isEmpty()) {
+		return id;
+	}
+	return match(Lang::GetInstance().baseId());
+}
+
+void ApplyBuiltinFallbacks(const QJsonObject &json) {
+	const auto langId = ResolveFallbackLangId();
+	const auto apply = [&](const QString &jsonKey, const QString &value) {
+		if (json.contains(jsonKey)
+			|| json.contains(jsonKey + u"_PC"_q)) {
+			return;
+		}
+		const auto key = (u"ayu_"_q + jsonKey).toUtf8();
+		Lang::GetInstance().resetValue(key);
+		if (!value.isEmpty()) {
+			Lang::GetInstance().applyValue(key, value.toUtf8());
+		}
+	};
+	if (langId == u"zh-hans"_q) {
+		apply(
+			u"TranslateInlineButtons"_q,
+			u"\u7ffb\u8bd1\u5185\u8054\u6309\u94ae"_q);
+		apply(
+			u"ContextTranslateInPlace"_q,
+			u"\u7ffb\u8bd1\u6d88\u606f"_q);
+	} else if (langId == u"zh-hant"_q) {
+		apply(
+			u"TranslateInlineButtons"_q,
+			u"\u7ffb\u8b6f\u5167\u806f\u6309\u9215"_q);
+		apply(
+			u"ContextTranslateInPlace"_q,
+			u"\u7ffb\u8b6f\u8a0a\u606f"_q);
+	} else {
+		apply(u"TranslateInlineButtons"_q, QString());
+		apply(u"ContextTranslateInPlace"_q, QString());
+	}
+}
+
 } // namespace
 
 AyuLanguage *AyuLanguage::instance = nullptr;
@@ -71,6 +124,7 @@ void AyuLanguage::reloadLanguage() {
 	}
 	_needFallback = false;
 	loadCachedLanguage();
+	Lang::GetInstance().notifyUpdated();
 	fetchLanguage(Lang::GetInstance().id(), Lang::GetInstance().baseId());
 }
 
@@ -91,6 +145,7 @@ void AyuLanguage::loadCachedLanguage() {
 		finalLangPackId = langPackBaseId;
 	}
 	if (finalLangPackId.isEmpty()) {
+		ApplyBuiltinFallbacks({});
 		return;
 	}
 
@@ -99,6 +154,7 @@ void AyuLanguage::loadCachedLanguage() {
 	if (!file.exists()) {
 		const auto basePath = getCachePath(langPackBaseId);
 		if (!QFile::exists(basePath)) {
+			ApplyBuiltinFallbacks({});
 			return;
 		}
 		file.setFileName(basePath);
@@ -113,8 +169,10 @@ void AyuLanguage::loadCachedLanguage() {
 		if (error.error == QJsonParseError::NoError) {
 			LOG(("Loading cached AyuGram language: %1").arg(finalLangPackId));
 			applyLanguageJson(doc);
+			return;
 		}
 	}
+	ApplyBuiltinFallbacks({});
 }
 
 void AyuLanguage::saveCachedLanguage(
@@ -245,5 +303,6 @@ void AyuLanguage::applyLanguageJson(const QJsonDocument &doc) {
 		Lang::GetInstance().resetValue(key.toUtf8());
 		Lang::GetInstance().applyValue(key.toUtf8(), val.toUtf8());
 	}
+	ApplyBuiltinFallbacks(json);
 	Lang::GetInstance().updatePluralRules();
 }
