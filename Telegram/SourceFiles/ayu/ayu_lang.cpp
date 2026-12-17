@@ -109,6 +109,18 @@ void ApplyBuiltinFallbacks(const QJsonObject &json) {
 			u"UnsilenceChatToast"_q,
 			u"\u5df2\u6062\u590d\u63a5\u6536\u6b64\u5bf9\u8bdd\u7684"
 			u"\u65b0\u6d88\u606f"_q);
+		apply(
+			u"ClearLocalHistory"_q,
+			u"\u6e05\u9664\u672c\u5730\u5386\u53f2\u8bb0\u5f55"_q);
+		apply(
+			u"ClearLocalHistoryConfirm"_q,
+			u"\u4ec5\u6e05\u9664\u672c\u673a\u7f13\u5b58\u7684\u804a"
+			u"\u5929\u8bb0\u5f55\uff0c\u4e0d\u5f71\u54cd\u670d\u52a1"
+			u"\u5668\u548c\u5176\u4ed6\u8bbe\u5907\u4e0a\u7684\u6d88"
+			u"\u606f\u3002"_q);
+		apply(
+			u"ClearLocalHistoryToast"_q,
+			u"\u5df2\u6e05\u9664\u672c\u5730\u5386\u53f2\u8bb0\u5f55"_q);
 	} else if (langId == u"zh-hant"_q) {
 		apply(
 			u"TranslateInlineButtons"_q,
@@ -142,6 +154,18 @@ void ApplyBuiltinFallbacks(const QJsonObject &json) {
 			u"UnsilenceChatToast"_q,
 			u"\u5df2\u6062\u5fa9\u63a5\u6536\u6b64\u5c0d\u8a71\u7684"
 			u"\u65b0\u8a0a\u606f"_q);
+		apply(
+			u"ClearLocalHistory"_q,
+			u"\u6e05\u9664\u672c\u5730\u6b77\u53f2\u8a18\u9304"_q);
+		apply(
+			u"ClearLocalHistoryConfirm"_q,
+			u"\u50c5\u6e05\u9664\u672c\u6a5f\u5feb\u53d6\u7684\u804a"
+			u"\u5929\u8a18\u9304\uff0c\u4e0d\u5f71\u97ff\u4f3a\u670d"
+			u"\u5668\u548c\u5176\u4ed6\u88dd\u7f6e\u4e0a\u7684\u8a0a"
+			u"\u606f\u3002"_q);
+		apply(
+			u"ClearLocalHistoryToast"_q,
+			u"\u5df2\u6e05\u9664\u672c\u5730\u6b77\u53f2\u8a18\u9304"_q);
 	} else {
 		apply(u"TranslateInlineButtons"_q, QString());
 		apply(u"ContextTranslateInPlace"_q, QString());
@@ -152,6 +176,9 @@ void ApplyBuiltinFallbacks(const QJsonObject &json) {
 		apply(u"SilencedBarText"_q, QString());
 		apply(u"SilenceChatToast"_q, QString());
 		apply(u"UnsilenceChatToast"_q, QString());
+		apply(u"ClearLocalHistory"_q, QString());
+		apply(u"ClearLocalHistoryConfirm"_q, QString());
+		apply(u"ClearLocalHistoryToast"_q, QString());
 	}
 }
 

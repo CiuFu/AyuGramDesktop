@@ -915,6 +915,7 @@ void Filler::addClearHistory() {
 			return;
 		} else if (!channel->canDeleteMessages()
 			&& (!isGroup || channel->isPublic() || channel->isForum())) {
+			AyuUi::AddClearLocalHistoryAction(_peer, _controller, _addAction);
 			return;
 		}
 	}

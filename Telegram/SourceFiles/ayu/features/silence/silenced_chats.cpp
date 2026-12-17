@@ -9,6 +9,7 @@
 #include "api/api_updates.h"
 #include "apiwrap.h"
 #include "ayu/ayu_settings.h"
+#include "ayu/data/messages_storage.h"
 #include "base/unixtime.h"
 #include "core/application.h"
 #include "data/data_channel.h"
@@ -18,6 +19,8 @@
 #include "data/data_session.h"
 #include "dialogs/dialogs_key.h"
 #include "history/history.h"
+#include "history/history_item.h"
+#include "history/history_item_components.h"
 #include "lang/lang_keys.h"
 #include "main/main_session.h"
 #include "settings/settings_common.h"
@@ -125,6 +128,10 @@ void SetSilenced(
 	if (!isOpenInAnyWindow) {
 		history->clear(History::ClearType::Unload);
 	}
+	if (const auto last = history->lastMessage()
+		; last && last->Has<HistoryServiceClearHistory>()) {
+		history->owner().destroyMessageWithCacheCleanup(last);
+	}
 
 	const auto peerId = peer->id;
 	const auto weakSession = base::make_weak(session);
@@ -174,6 +181,26 @@ void SetSilencedById(
 		if (controller) {
 			controller->showToast(tr::ayu_UnsilenceChatToast(tr::now));
 		}
+	}
+}
+
+void ClearLocalHistory(
+		not_null<History*> history,
+		Window::SessionController *controller) {
+	const auto peer = history->peer;
+	if (!CanSilencePeer(peer)) {
+		return;
+	}
+	AyuMessages::clearDeletedMessages(peer, 0);
+	history->destroyDeletedMessages(0);
+	history->clear(History::ClearType::ClearHistory);
+	if (const auto migrated = history->migrateFrom()) {
+		AyuMessages::clearDeletedMessages(migrated->peer, 0);
+		migrated->destroyDeletedMessages(0);
+		migrated->clear(History::ClearType::ClearHistory);
+	}
+	if (controller) {
+		controller->showToast(tr::ayu_ClearLocalHistoryToast(tr::now));
 	}
 }
 

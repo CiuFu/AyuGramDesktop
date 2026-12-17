@@ -10042,6 +10042,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 "ayu_SilencedBarText" = "Receiving paused · Click to resume";
 "ayu_SilenceChatToast" = "Receiving paused and chat archived.";
 "ayu_UnsilenceChatToast" = "Resumed receiving messages.";
+"ayu_ClearLocalHistory" = "Clear Local History";
+"ayu_ClearLocalHistoryConfirm" = "Clear locally cached messages for this chat? Messages on Telegram servers and other devices will not be affected.";
+"ayu_ClearLocalHistoryToast" = "Local chat history cleared.";
 "ayu_RepeatMessage" = "Repeat Message";
 "ayu_RegisterURLScheme" = "Register URL Scheme";
 "ayu_PluginVersion" = "Version";

@@ -42,6 +42,10 @@ void SetSilencedById(
 	bool silenced,
 	Window::SessionController *controller = nullptr);
 
+void ClearLocalHistory(
+	not_null<History*> history,
+	Window::SessionController *controller = nullptr);
+
 void ShowSilencedChatsBox(not_null<Window::SessionController*> controller);
 
 class SilencedBar final {

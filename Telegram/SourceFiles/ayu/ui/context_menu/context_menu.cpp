@@ -570,6 +570,38 @@ void AddSilenceChatAction(
 		silenced ? &st::menuIconUnmute : &st::menuIconMute);
 }
 
+void AddClearLocalHistoryAction(
+		PeerData *peerData,
+		not_null<Window::SessionController*> controller,
+		const Window::PeerMenuCallback &addCallback) {
+	if (!Ayu::Silence::CanSilencePeer(peerData)) {
+		return;
+	}
+	const auto history = peerData->owner().history(peerData);
+	const auto weakController = base::make_weak(controller);
+	addCallback(
+		tr::ayu_ClearLocalHistory(tr::now),
+		[=] {
+			const auto strong = weakController.get();
+			if (!strong) {
+				return;
+			}
+			strong->show(Ui::MakeConfirmBox({
+				.text = tr::ayu_ClearLocalHistoryConfirm(tr::now),
+				.confirmed = [=](Fn<void()> &&close) {
+					if (const auto ctrl = weakController.get()) {
+						Ayu::Silence::ClearLocalHistory(history, ctrl);
+					}
+					close();
+				},
+				.confirmText = tr::lng_recent_clear(tr::now),
+				.cancelText = tr::lng_cancel(),
+				.confirmStyle = &st::attentionBoxButton,
+			}));
+		},
+		&st::menuIconClear);
+}
+
 void AddDeleteOwnMessagesAction(
 		PeerData *peerData,
 		Data::ForumTopic *topic,

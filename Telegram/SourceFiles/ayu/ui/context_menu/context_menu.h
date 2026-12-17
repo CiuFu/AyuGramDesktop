@@ -39,6 +39,10 @@ void AddSilenceChatAction(
 	PeerData *peerData,
 	not_null<Window::SessionController*> controller,
 	const Window::PeerMenuCallback &addCallback);
+void AddClearLocalHistoryAction(
+	PeerData *peerData,
+	not_null<Window::SessionController*> controller,
+	const Window::PeerMenuCallback &addCallback);
 void AddOpenChannelAction(
 	PeerData *peerData,
 	not_null<Window::SessionController*> sessionController,
